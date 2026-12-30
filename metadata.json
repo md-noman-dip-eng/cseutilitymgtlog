@@ -1,0 +1,6 @@
+{
+  "name": "SUMS – Substation Utility Management System",
+  "description": "Secure role-based substation utility and generator log management system powered by Firebase Authentication and Cloud Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

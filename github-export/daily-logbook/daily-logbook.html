@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SUMS — Daily Generator Logbook &amp; Monthly Performance</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="daily-logbook.css" />
+</head>
+<body>
+  <header class="dl-header no-print">
+    <div class="dl-brand">
+      <div class="dl-badge">SUMS</div>
+      <div>
+        <h1 data-en="Daily Generator Logbook & Monthly Performance" data-bn="দৈনিক জেনারেটর লগবুক ও মাসিক পারফরম্যান্স">Daily Generator Logbook &amp; Monthly Performance</h1>
+        <p data-en="50 kVA · 300 kVA · 400 kVA · Asia/Dhaka · DD-MM-YYYY · 24h" data-bn="৫০ kVA · ৩০০ kVA · ৪০০ kVA · বাংলাদেশ সময়">50 kVA · 300 kVA · 400 kVA · Asia/Dhaka · DD-MM-YYYY · 24h</p>
+      </div>
+    </div>
+    <div class="dl-head-actions">
+      <button type="button" id="dlLangBtn" class="btn-light">বাংলা</button>
+      <button type="button" id="dlThemeBtn" class="btn-light" aria-label="Theme">◐</button>
+      <button type="button" id="dlPrintBtn" class="btn-light">Print</button>
+    </div>
+  </header>
+
+  <main class="dl-container">
+    <nav class="dl-tabs no-print">
+      <button type="button" class="dl-tab active" data-tab="dashboard" data-en="Smart Dashboard" data-bn="স্মার্ট ড্যাশবোর্ড">Smart Dashboard</button>
+      <button type="button" class="dl-tab" data-tab="logbook" data-en="Monthly Logbook" data-bn="মাসিক লগবুক">Monthly Logbook</button>
+      <button type="button" class="dl-tab" data-tab="reports" data-en="Reports & Charts" data-bn="রিপোর্ট ও গ্রাফ">Reports &amp; Charts</button>
+      <button type="button" class="dl-tab" data-tab="maintenance" data-en="Maintenance & Audit" data-bn="রক্ষণাবেক্ষণ ও অডিট">Maintenance &amp; Audit</button>
+      <button type="button" class="dl-tab" data-tab="supabase" data-en="Supabase Sync" data-bn="Supabase সিঙ্ক">Supabase Sync</button>
+    </nav>
+
+    <div id="dlToast" class="dl-toast hidden" role="status"></div>
+
+    <!-- TAB 1: SMART DAILY DASHBOARD -->
+    <section id="panel-dashboard" class="dl-panel active">
+      <div id="genCardsGrid" class="dl-cards-grid"></div>
+
+      <form id="dailyEntryForm" class="dl-card" autocomplete="off">
+        <div class="dl-section-head">
+          <div>
+            <h2 id="entryHeading" data-en="Morning Hour Meter Entry (15–30 seconds)" data-bn="সকালের আওয়ার মিটার এন্ট্রি (১৫–৩০ সেকেন্ড)">Morning Hour Meter Entry (15–30 seconds)</h2>
+            <p class="dl-muted" data-en="No start/stop times required — enter the morning hour meter reading once daily." data-bn="কোনো স্টার্ট/স্টপ সময় লিখতে হবে না।">No start/stop times required — enter the morning hour meter reading once daily.</p>
+          </div>
+          <span id="formModeTag" class="status-pill pending">New Entry</span>
+        </div>
+
+        <div class="dl-form-grid">
+          <label><span>Generator *</span>
+            <select id="fGen" required>
+              <option value="gen-50">Generator 1 – 50 kVA</option>
+              <option value="gen-300">Generator 2 – 300 kVA</option>
+              <option value="gen-400" selected>Generator 3 – 400 kVA</option>
+            </select>
+          </label>
+          <label><span>Date *</span><input type="date" id="fDate" required /><small id="fDateMeta" class="dl-muted"></small></label>
+          <label><span>Morning Time (24h) *</span><input type="time" id="fTime" required /></label>
+          <label><span>Current Hour Meter *</span><input type="number" id="fCurrMeter" step="0.01" min="0" class="big-num" placeholder="8392.00" /></label>
+        </div>
+
+        <div class="dl-auto-strip">
+          <div><span>Previous Reading</span><strong id="autoPrev">—</strong></div>
+          <div><span>Daily Running Hours (Auto)</span><strong id="autoDaily" class="accent">—</strong></div>
+          <div><span>Cumulative Hours</span><strong id="autoCum">—</strong></div>
+          <div><span>Day / Month / Year</span><strong id="autoPeriod">—</strong></div>
+        </div>
+
+        <div id="lowerWarnBox" class="dl-warn hidden">
+          Warning: Current hour meter reading is lower than previous reading! Saving is blocked unless Hour Meter Replacement / Reset is confirmed with a reason.
+        </div>
+
+        <label class="dl-check">
+          <input type="checkbox" id="fMeterReset" />
+          <span>Authorize Hour Meter Replacement / Reset (if reading decreased)</span>
+        </label>
+        <input type="text" id="fResetNote" class="hidden" placeholder="Reason for hour meter reset / replacement..." />
+
+        <details class="dl-optional">
+          <summary>+ Optional Fuel Refill, Stock, kWh &amp; Recorded By</summary>
+          <div class="dl-form-grid" style="margin-top:0.75rem">
+            <label><span>Fuel Refill Qty (L)</span><input type="number" id="fRefill" step="0.01" min="0" /></label>
+            <label><span>Fuel Refill Date</span><input type="date" id="fRefillDate" /></label>
+            <label><span>Diesel Received (L)</span><input type="number" id="fReceived" step="0.01" min="0" /></label>
+            <label><span>Recorded By</span><input type="text" id="fBy" placeholder="Operator Name" /></label>
+            <label><span>Opening Fuel Stock (L)</span><input type="number" id="fOpenStock" step="0.01" min="0" /></label>
+            <label><span>Closing Fuel Stock (L)</span><input type="number" id="fCloseStock" step="0.01" min="0" /></label>
+            <label><span>Prev kWh (Optional)</span><input type="number" id="fPrevKwh" step="0.01" min="0" /></label>
+            <label><span>Curr kWh (Optional)</span><input type="number" id="fCurrKwh" step="0.01" min="0" /></label>
+          </div>
+        </details>
+
+        <label><span>Remarks (Optional)</span><input type="text" id="fRemarks" placeholder="Optional operational note..." /></label>
+
+        <div class="dl-btn-row">
+          <button type="submit" id="btnSave" class="btn-primary">Save Record</button>
+          <button type="button" id="btnClear" class="btn-outline">Clear Form</button>
+          <button type="button" id="btnCancelEdit" class="btn-outline hidden">Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- TAB 2: MONTHLY DIGITAL LOGBOOK -->
+    <section id="panel-logbook" class="dl-panel">
+      <div class="dl-card dl-filters no-print">
+        <label><span>Generator</span>
+          <select id="lbGen">
+            <option value="gen-50">Generator 1 – 50 kVA</option>
+            <option value="gen-300">Generator 2 – 300 kVA</option>
+            <option value="gen-400" selected>Generator 3 – 400 kVA</option>
+          </select>
+        </label>
+        <label><span>Year</span><select id="lbYear"></select></label>
+        <label><span>Month</span><select id="lbMonth"></select></label>
+        <label><span>From</span><input type="date" id="lbFrom" /></label>
+        <label><span>To</span><input type="date" id="lbTo" /></label>
+        <input type="text" id="lbSearch" placeholder="Search date, day, remarks..." />
+        <div class="dl-btn-row">
+          <button type="button" id="btnXlsx" class="btn-primary">XLSX</button>
+          <button type="button" id="btnCsv" class="btn-outline">CSV</button>
+          <button type="button" id="btnPdf" class="btn-outline">PDF</button>
+        </div>
+      </div>
+
+      <div id="monthlySummaryGrid" class="dl-summary-grid"></div>
+
+      <div class="dl-card">
+        <div class="dl-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th><th>Day</th><th>Morning Time</th><th>Prev Reading</th><th>Curr Reading</th>
+                <th>Daily Run (Auto)</th><th>Cumulative</th><th>Fuel Refill (L)</th><th>Refill Date</th>
+                <th>Diesel Recv (L)</th><th>Remarks</th><th>Recorded By</th><th class="no-print">Action</th>
+              </tr>
+            </thead>
+            <tbody id="logbookBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: REPORTS & CHARTS -->
+    <section id="panel-reports" class="dl-panel">
+      <div class="dl-card dl-filters">
+        <label><span>Report Period</span>
+          <select id="repPeriod">
+            <option value="monthly">Monthly</option>
+            <option value="quarterly">Quarterly</option>
+            <option value="half">Half-Yearly</option>
+            <option value="yearly" selected>Yearly</option>
+          </select>
+        </label>
+        <label><span>Year</span><select id="repYear"></select></label>
+      </div>
+      <div id="reportSummaryGrid" class="dl-summary-grid"></div>
+      <div class="dl-charts-grid">
+        <div class="dl-card"><h3>Daily Running Hours (Selected Month)</h3><div class="chart-box"><canvas id="cDailyHrs"></canvas></div></div>
+        <div class="dl-card"><h3>Generator-wise Monthly Running Hours</h3><div class="chart-box"><canvas id="cMonthlyCompare"></canvas></div></div>
+        <div class="dl-card"><h3>Monthly Diesel Refill Trend (L)</h3><div class="chart-box"><canvas id="cRefillTrend"></canvas></div></div>
+        <div class="dl-card"><h3>Generated Energy Trend (kWh)</h3><div class="chart-box"><canvas id="cEnergyTrend"></canvas></div></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: MAINTENANCE & AUDIT HISTORY -->
+    <section id="panel-maintenance" class="dl-panel">
+      <form id="maintForm" class="dl-card">
+        <h2>Add Maintenance Record (Cumulative Running Hours)</h2>
+        <div class="dl-form-grid">
+          <label><span>Generator</span>
+            <select id="mGen">
+              <option value="gen-50">Generator 1 – 50 kVA</option>
+              <option value="gen-300">Generator 2 – 300 kVA</option>
+              <option value="gen-400" selected>Generator 3 – 400 kVA</option>
+            </select>
+          </label>
+          <label><span>Task</span>
+            <select id="mTask">
+              <option value="engine_oil">Engine oil change</option>
+              <option value="oil_filter">Oil filter change</option>
+              <option value="fuel_filter">Fuel filter change</option>
+              <option value="air_filter">Air filter change</option>
+              <option value="battery">Battery maintenance</option>
+              <option value="coolant">Coolant inspection</option>
+              <option value="general_service">General servicing</option>
+              <option value="hour_meter_replacement">Hour meter replacement</option>
+            </select>
+          </label>
+          <label><span>Interval (hrs)</span><input type="number" id="mInterval" value="250" min="1" /></label>
+          <label><span>Last Service Date</span><input type="date" id="mDate" required /></label>
+          <label><span>Last Service Hours</span><input type="number" id="mHours" step="0.01" min="0" value="0" required /></label>
+          <label><span>Technician</span><input type="text" id="mTech" /></label>
+          <label><span>Cost (BDT)</span><input type="number" id="mCost" min="0" /></label>
+          <label><span>Remarks</span><input type="text" id="mRemarks" /></label>
+        </div>
+        <div class="dl-btn-row" style="margin-top:0.75rem"><button type="submit" class="btn-primary">Save Maintenance</button></div>
+      </form>
+
+      <div class="dl-card">
+        <h3>Maintenance Status</h3>
+        <div class="dl-table-wrap">
+          <table>
+            <thead><tr><th>Generator</th><th>Task</th><th>Last Date</th><th>Last Hrs</th><th>Interval</th><th>Next Service</th><th>Remaining</th><th>Status</th><th>Remarks</th></tr></thead>
+            <tbody id="maintBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="dl-card">
+        <h3>Hour Meter Edit &amp; Reset Audit History</h3>
+        <div class="dl-table-wrap">
+          <table>
+            <thead><tr><th>Date</th><th>Generator</th><th>Action</th><th>Old</th><th>New</th><th>By</th><th>Reason</th></tr></thead>
+            <tbody id="historyBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: SUPABASE SYNC -->
+    <section id="panel-supabase" class="dl-panel">
+      <div class="dl-card">
+        <h2>Supabase Database Connection (Optional)</h2>
+        <p class="dl-muted">Works offline in LocalStorage immediately. Enter your Supabase Project URL and public Anon Key to sync with PostgreSQL (never enter service_role key).</p>
+        <div class="dl-form-grid" style="margin-top:0.75rem">
+          <label><span>Supabase URL</span><input type="url" id="sbUrl" placeholder="https://your-project.supabase.co" /></label>
+          <label><span>Public Anon Key</span><input type="text" id="sbAnon" placeholder="eyJhbGci..." /></label>
+        </div>
+        <div class="dl-btn-row" style="margin-top:0.75rem">
+          <button type="button" id="btnSaveSb" class="btn-outline">Save Config</button>
+          <button type="button" id="btnPullSb" class="btn-primary">Load From Supabase</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="daily-logbook.js"></script>
+</body>
+</html>

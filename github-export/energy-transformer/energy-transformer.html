@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CSE Utility Log Management — Smart Energy Meter & Transformer (315 kVA)</title>
+  <link rel="stylesheet" href="./energy-transformer.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+  <script src="./energy-transformer.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1 data-i18n="title">CSE Utility Log Management — Smart Energy Meter & Transformer</h1>
+      <small>315 kVA · 11 kV / 415 V · 3-Phase ST Energy Meter · BDT (৳)</small>
+    </div>
+    <div class="row-actions no-print">
+      <select id="filterYear" aria-label="Year"></select>
+      <select id="filterMonth" aria-label="Month"></select>
+      <button id="langToggle" class="btn btn-top" type="button">বাংলা</button>
+      <button id="themeToggle" class="btn btn-top" type="button">◐</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="tabs no-print">
+      <button class="tab-btn active" data-tab="dashboard" type="button">Dashboard</button>
+      <button class="tab-btn" data-tab="logbook" type="button">Entry &amp; Logbook</button>
+      <button class="tab-btn" data-tab="reports" type="button">Reports</button>
+      <button class="tab-btn" data-tab="transformer" type="button">Transformer &amp; PF</button>
+      <button class="tab-btn" data-tab="settings" type="button">Tariffs &amp; Supabase</button>
+    </nav>
+
+    <div id="tariffNotice" class="notice" style="display:none;">
+      No electricity tariff schedule is configured for this period. Estimated cost displays <strong>N/A</strong> until you add rates in <strong>Tariffs &amp; Supabase</strong>.
+    </div>
+
+    <!-- TAB 1: DASHBOARD -->
+    <section id="panel-dashboard" class="panel active">
+      <div class="kpi-grid" id="kpiGrid"></div>
+      <div class="chart-grid">
+        <div class="card"><h3>Daily Electricity Consumption (kWh)</h3><div class="chart-box"><canvas id="chartDaily"></canvas></div></div>
+        <div class="card"><h3>Peak vs Off-Peak Daily (kWh)</h3><div class="chart-box"><canvas id="chartPeakOff"></canvas></div></div>
+        <div class="card"><h3>Peak vs Off-Peak Ratio</h3><div class="chart-box"><canvas id="chartPeakPie"></canvas></div></div>
+        <div class="card"><h3>Monthly Consumption Trend (kWh)</h3><div class="chart-box"><canvas id="chartMonthly"></canvas></div></div>
+        <div class="card"><h3>Transformer Loading Trend (%)</h3><div class="chart-box"><canvas id="chartLoading"></canvas></div></div>
+        <div class="card"><h3>Power Factor Trend (PF)</h3><div class="chart-box"><canvas id="chartPf"></canvas></div></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ENTRY & LOGBOOK -->
+    <section id="panel-logbook" class="panel">
+      <form id="readingForm" class="card no-print">
+        <h3 style="margin-top:0;">Daily ST Energy Meter Entry (Cumulative)</h3>
+        <div id="prevPreview" class="notice" style="display:none;"></div>
+        <div class="form-grid">
+          <label>Date *<input id="fDate" type="date" required /></label>
+          <label>Time<input id="fTime" type="time" /></label>
+          <label>Total kWh (Cum.) *<input id="fTotal" type="number" step="0.01" min="0" required /></label>
+          <label>Peak kWh (Cum.) *<input id="fPeak" type="number" step="0.01" min="0" required /></label>
+          <label>Off-Peak kWh (Cum.) *<input id="fOff" type="number" step="0.01" min="0" required /></label>
+          <label>kVAh (Optional)<input id="fKvah" type="number" step="0.01" min="0" /></label>
+          <label>kVArh (Optional)<input id="fKvarh" type="number" step="0.01" min="0" /></label>
+          <label>Instant PF (0–1)<input id="fPf" type="number" step="0.01" min="0" max="1" /></label>
+          <label>Instant Load (kW)<input id="fLoadKw" type="number" step="0.01" min="0" /></label>
+          <label>Operator Name<input id="fOperator" type="text" /></label>
+          <label>Remarks<input id="fRemarks" type="text" /></label>
+        </div>
+        <div class="row-actions" style="margin-top:10px;">
+          <label style="flex-direction:row;align-items:center;gap:6px;font-weight:500;">
+            <input id="fReset" type="checkbox" /> Meter Reset / Replacement
+          </label>
+          <input id="fResetNote" type="text" placeholder="Reset reason (required if checked)" style="flex:1;min-width:200px;" />
+        </div>
+        <div id="liveCalcMsg" class="notice" style="display:none;margin-top:10px;"></div>
+        <div class="row-actions" style="margin-top:12px;">
+          <button class="btn btn-primary" type="submit" id="saveReadingBtn">Save Reading</button>
+          <button class="btn" type="button" id="clearReadingBtn">Clear</button>
+        </div>
+      </form>
+
+      <div class="card">
+        <div class="toolbar no-print">
+          <input id="logSearch" type="search" placeholder="Search date or operator..." style="min-width:220px;" />
+          <div class="row-actions">
+            <button id="exportXlsxBtn" class="btn" type="button">Excel (.xlsx)</button>
+            <button id="exportCsvBtn" class="btn" type="button">CSV</button>
+            <button id="exportPdfBtn" class="btn" type="button">PDF</button>
+            <button id="printBtn" class="btn" type="button">Print</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th><th>Time</th><th class="num">Total kWh</th><th class="num">Peak</th><th class="num">Off-Peak</th>
+                <th class="num">Daily kWh</th><th class="num">Peak Δ</th><th class="num">Off Δ</th><th class="num">Cost (BDT)</th>
+                <th>Operator</th><th>Status</th><th class="no-print">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="logTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: REPORTS -->
+    <section id="panel-reports" class="panel">
+      <div class="card">
+        <h3 style="margin-top:0;">Monthly Summary &amp; Missing Dates</h3>
+        <div class="kpi-grid" id="monthlyReportGrid"></div>
+        <div id="missingDatesWrap"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0;">Quarterly Comparison (Q1–Q4)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Quarter</th><th class="num">Total kWh</th><th class="num">Peak kWh</th><th class="num">Off-Peak kWh</th><th class="num">Est. Bill (BDT)</th></tr>
+            </thead>
+            <tbody id="quarterlyBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: TRANSFORMER & PF -->
+    <section id="panel-transformer" class="panel">
+      <div class="card">
+        <h3 style="margin-top:0;">315 kVA Transformer Loading &amp; Efficiency</h3>
+        <div style="margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
+            <span>Latest Loading %</span><strong id="txLoadingText">N/A</strong>
+          </div>
+          <div class="progress-track"><div id="txLoadingBar" class="progress-fill" style="width:0%;"></div></div>
+        </div>
+        <div class="kpi-grid" id="txGrid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: TARIFFS, SETTINGS & SUPABASE -->
+    <section id="panel-settings" class="panel">
+      <form id="tariffForm" class="card">
+        <h3 style="margin-top:0;">Add Date-Effective Electricity Tariff (No Hardcoded Rates)</h3>
+        <div class="form-grid">
+          <label>Name *<input id="tName" type="text" required placeholder="e.g. DPDC HT Office 2026" /></label>
+          <label>Effective Start *<input id="tStart" type="date" required /></label>
+          <label>Effective End<input id="tEnd" type="date" /></label>
+          <label>Peak Rate (৳/kWh)<input id="tPeak" type="number" step="0.01" /></label>
+          <label>Off-Peak Rate (৳/kWh)<input id="tOff" type="number" step="0.01" /></label>
+          <label>Flat Rate (৳/kWh)<input id="tFlat" type="number" step="0.01" /></label>
+          <label>Demand Charge (৳)<input id="tDemand" type="number" step="0.01" /></label>
+          <label>Fixed Charge (৳)<input id="tFixed" type="number" step="0.01" /></label>
+          <label>Meter Rent (৳)<input id="tRent" type="number" step="0.01" /></label>
+          <label>VAT %<input id="tVat" type="number" step="0.01" /></label>
+        </div>
+        <button class="btn btn-primary" type="submit" style="margin-top:10px;">Save Tariff</button>
+      </form>
+
+      <div class="card">
+        <h3 style="margin-top:0;">Saved Tariff Schedules</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Name</th><th>Effective Dates</th><th class="num">Peak</th><th class="num">Off-Peak</th><th class="num">Demand</th><th class="num">Fixed+Rent</th><th class="num">VAT%</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="tariffBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <form id="supabaseForm" class="card">
+        <h3 style="margin-top:0;">Optional Supabase Cloud Sync (Browser-Stored Config — No Keys in Code)</h3>
+        <div class="form-grid">
+          <label>Supabase Project URL<input id="sbUrl" type="url" placeholder="https://xxxx.supabase.co" /></label>
+          <label>Supabase Anon Public Key<input id="sbKey" type="text" placeholder="eyJ... (never use service_role key!)" /></label>
+        </div>
+        <div class="row-actions" style="margin-top:10px;">
+          <button class="btn btn-primary" type="submit">Save &amp; Connect</button>
+          <button class="btn" type="button" id="sbSyncBtn">Sync Readings from Supabase</button>
+        </div>
+        <small style="display:block;margin-top:6px;color:var(--muted);" id="sbStatus">Running in local browser storage mode.</small>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

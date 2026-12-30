@@ -1,0 +1,1063 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ─────────────────────────────────────────────
+    // Primitive Helpers (Zero-Trust & RBAC)
+    // ─────────────────────────────────────────────
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function currentEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(val) {
+      return val is string
+        && val.size() >= 5
+        && val.size() <= 160
+        && val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidRole(role) {
+      return role in ['admin', 'operator', 'viewer'];
+    }
+
+    function isOptNum(val, min, max) {
+      return val == null || (val is number && val >= min && val <= max);
+    }
+
+    function isOptStr(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isOptDate(val) {
+      return val == null || (val is string && val.size() <= 24 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
+    }
+
+    function isOptDateTime(val) {
+      return val == null || (val is string && val.size() <= 40);
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && currentEmail() == 'muhammadnoman1844@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerified()
+        && exists(userDocPath())
+        && get(userDocPath()).data.status == 'active'
+        && get(userDocPath()).data.role == 'admin'
+      );
+    }
+
+    function isOperatorOrAdmin() {
+      return isBootstrapAdmin() || (
+        isVerified()
+        && exists(userDocPath())
+        && get(userDocPath()).data.status == 'active'
+        && (get(userDocPath()).data.role in ['admin', 'operator'])
+      );
+    }
+
+    function isActiveStaff() {
+      return isBootstrapAdmin() || (
+        isVerified()
+        && exists(userDocPath())
+        && get(userDocPath()).data.status == 'active'
+        && (get(userDocPath()).data.role in ['admin', 'operator', 'viewer'])
+      );
+    }
+
+    // ─────────────────────────────────────────────
+    // Validation Blueprints
+    // ─────────────────────────────────────────────
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'department', 'inviteId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'department', 'inviteId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidEmail(data.email)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && isValidRole(data.role)
+        && data.status in ['active', 'suspended']
+        && data.department is string && data.department.size() <= 60
+        && isValidId(data.inviteId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll(['email', 'displayName', 'department', 'role', 'active', 'claimed', 'claimedBy', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'department', 'role', 'active', 'claimed', 'claimedBy', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidEmail(data.email)
+        && data.email == data.email.lower()
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && data.department is string && data.department.size() <= 60
+        && isValidRole(data.role)
+        && data.active is bool
+        && data.claimed is bool
+        && data.claimedBy is string && data.claimedBy.size() <= 128
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccessRequest(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'department', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'department', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidEmail(data.email)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && data.department is string && data.department.size() <= 60
+        && data.reason is string && data.reason.size() <= 300
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() <= 80
+        && isValidRole(data.actorRole)
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 60
+        && data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 40
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.summary is string && data.summary.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGenerator(data) {
+      return data.keys().hasAll(['name', 'capacity_kva', 'rated_pf', 'tank_capacity', 'meter_available', 'service_hours', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['name', 'capacity_kva', 'rated_pf', 'tank_capacity', 'meter_available', 'service_hours', 'created_by', 'created_at', 'updated_at'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isOptNum(data.capacity_kva, 0, 100000)
+        && isOptNum(data.rated_pf, 0, 1)
+        && isOptNum(data.tank_capacity, 0, 500000)
+        && data.meter_available is bool
+        && isOptNum(data.service_hours, 0, 1000000)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidGeneratorLog(data) {
+      return data.keys().hasAll(['date', 'generator_id', 'hour_previous', 'hour_present', 'kwh_previous', 'kwh_present', 'multiplier', 'fuel_open', 'fuel_received', 'fuel_close', 'operator', 'remarks', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['date', 'generator_id', 'hour_previous', 'hour_present', 'kwh_previous', 'kwh_present', 'multiplier', 'fuel_open', 'fuel_received', 'fuel_close', 'operator', 'remarks', 'created_by', 'created_at', 'updated_at'])
+        && isOptDate(data.date)
+        && isValidId(data.generator_id)
+        && isOptNum(data.hour_previous, 0, 10000000)
+        && isOptNum(data.hour_present, 0, 10000000)
+        && isOptNum(data.kwh_previous, 0, 1000000000)
+        && isOptNum(data.kwh_present, 0, 1000000000)
+        && isOptNum(data.multiplier, 0, 100000)
+        && isOptNum(data.fuel_open, 0, 500000)
+        && isOptNum(data.fuel_received, 0, 500000)
+        && isOptNum(data.fuel_close, 0, 500000)
+        && isOptStr(data.operator, 120)
+        && isOptStr(data.remarks, 500)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidSession(data) {
+      return data.keys().hasAll(['log_id', 'start', 'stop', 'reason', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['log_id', 'start', 'stop', 'reason', 'created_by', 'created_at', 'updated_at'])
+        && isValidId(data.log_id)
+        && isOptDateTime(data.start)
+        && isOptDateTime(data.stop)
+        && isOptStr(data.reason, 400)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidTank(data) {
+      return data.keys().hasAll(['name', 'capacity', 'minimum', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['name', 'capacity', 'minimum', 'created_by', 'created_at', 'updated_at'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isOptNum(data.capacity, 0, 1000000)
+        && isOptNum(data.minimum, 0, 1000000)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidFuelTransaction(data) {
+      return data.keys().hasAll(['date', 'tank_id', 'type', 'litres', 'unit_price', 'supplier', 'invoice', 'remarks', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['date', 'tank_id', 'type', 'litres', 'unit_price', 'supplier', 'invoice', 'remarks', 'created_by', 'created_at', 'updated_at'])
+        && isOptDate(data.date)
+        && isValidId(data.tank_id)
+        && data.type in ['purchase', 'transfer_in', 'transfer_out', 'consumption', 'adjustment']
+        && isOptNum(data.litres, 0, 1000000)
+        && isOptNum(data.unit_price, 0, 100000)
+        && isOptStr(data.supplier, 160)
+        && isOptStr(data.invoice, 120)
+        && isOptStr(data.remarks, 500)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidEnergyLog(data) {
+      return data.keys().hasAll(['date', 'peak_previous', 'peak_present', 'off_previous', 'off_present', 'total_previous', 'total_present', 'multiplier', 'demand_kw', 'demand_kva', 'current_a', 'current_b', 'current_c', 'voltage_ab', 'voltage_bc', 'voltage_ca', 'power_factor', 'operator', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['date', 'peak_previous', 'peak_present', 'off_previous', 'off_present', 'total_previous', 'total_present', 'multiplier', 'demand_kw', 'demand_kva', 'current_a', 'current_b', 'current_c', 'voltage_ab', 'voltage_bc', 'voltage_ca', 'power_factor', 'operator', 'created_by', 'created_at', 'updated_at'])
+        && isOptDate(data.date)
+        && isOptNum(data.peak_previous, 0, 1000000000)
+        && isOptNum(data.peak_present, 0, 1000000000)
+        && isOptNum(data.off_previous, 0, 1000000000)
+        && isOptNum(data.off_present, 0, 1000000000)
+        && isOptNum(data.total_previous, 0, 1000000000)
+        && isOptNum(data.total_present, 0, 1000000000)
+        && isOptNum(data.multiplier, 0, 100000)
+        && isOptNum(data.demand_kw, 0, 1000000)
+        && isOptNum(data.demand_kva, 0, 1000000)
+        && isOptNum(data.current_a, 0, 100000)
+        && isOptNum(data.current_b, 0, 100000)
+        && isOptNum(data.current_c, 0, 100000)
+        && isOptNum(data.voltage_ab, 0, 500000)
+        && isOptNum(data.voltage_bc, 0, 500000)
+        && isOptNum(data.voltage_ca, 0, 500000)
+        && isOptNum(data.power_factor, 0, 1)
+        && isOptStr(data.operator, 120)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidTariff(data) {
+      return data.keys().hasAll(['name', 'effective', 'peak_rate', 'off_rate', 'flat_rate', 'demand_charge', 'fixed_charge', 'meter_rent', 'tax', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['name', 'effective', 'peak_rate', 'off_rate', 'flat_rate', 'demand_charge', 'fixed_charge', 'meter_rent', 'tax', 'created_by', 'created_at', 'updated_at'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isOptDate(data.effective)
+        && isOptNum(data.peak_rate, 0, 10000)
+        && isOptNum(data.off_rate, 0, 10000)
+        && isOptNum(data.flat_rate, 0, 10000)
+        && isOptNum(data.demand_charge, 0, 1000000)
+        && isOptNum(data.fixed_charge, 0, 1000000)
+        && isOptNum(data.meter_rent, 0, 1000000)
+        && isOptNum(data.tax, 0, 100)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidEquipment(data) {
+      return data.keys().hasAll(['name', 'category', 'interval_days', 'interval_hours', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['name', 'category', 'interval_days', 'interval_hours', 'created_by', 'created_at', 'updated_at'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isOptStr(data.category, 80)
+        && isOptNum(data.interval_days, 0, 36500)
+        && isOptNum(data.interval_hours, 0, 1000000)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidInspection(data) {
+      return data.keys().hasAll(['date', 'equipment_id', 'temperature', 'oil_level', 'power_factor', 'loading', 'technician', 'remarks', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['date', 'equipment_id', 'temperature', 'oil_level', 'power_factor', 'loading', 'technician', 'remarks', 'created_by', 'created_at', 'updated_at'])
+        && isOptDate(data.date)
+        && isValidId(data.equipment_id)
+        && isOptNum(data.temperature, -50, 300)
+        && isOptStr(data.oil_level, 80)
+        && isOptNum(data.power_factor, 0, 1)
+        && isOptNum(data.loading, 0, 500)
+        && isOptStr(data.technician, 120)
+        && isOptStr(data.remarks, 500)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidMaintenance(data) {
+      return data.keys().hasAll(['equipment_id', 'due_date', 'due_hours', 'status', 'cost', 'technician', 'remarks', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['equipment_id', 'due_date', 'due_hours', 'status', 'cost', 'technician', 'remarks', 'created_by', 'created_at', 'updated_at'])
+        && isValidId(data.equipment_id)
+        && isOptDate(data.due_date)
+        && isOptNum(data.due_hours, 0, 1000000)
+        && isOptStr(data.status, 60)
+        && isOptNum(data.cost, 0, 100000000)
+        && isOptStr(data.technician, 120)
+        && isOptStr(data.remarks, 500)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll(['date', 'category', 'amount', 'remarks', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['date', 'category', 'amount', 'remarks', 'created_by', 'created_at', 'updated_at'])
+        && isOptDate(data.date)
+        && isOptStr(data.category, 100)
+        && isOptNum(data.amount, 0, 1000000000)
+        && isOptStr(data.remarks, 500)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidBudget(data) {
+      return data.keys().hasAll(['month', 'amount', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['month', 'amount', 'created_by', 'created_at', 'updated_at'])
+        && isOptDate(data.month)
+        && isOptNum(data.amount, 0, 1000000000)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidPurchaseItem(item) {
+      return item is map
+        && item.keys().hasAll(['qty', 'unit_price', 'supplier', 'date'])
+        && item.keys().hasOnly(['qty', 'unit_price', 'supplier', 'date'])
+        && item.qty is number && item.qty >= 0 && item.qty <= 500000
+        && item.unit_price is number && item.unit_price >= 0 && item.unit_price <= 100000
+        && isOptStr(item.supplier, 120)
+        && isOptDate(item.date);
+    }
+
+    function isValidMonthlyGeneratorReport(data) {
+      return data.keys().hasAll([
+          'generator_id', 'generator_name', 'capacity_kva', 'rated_pf', 'fuel_type',
+          'report_year', 'report_month', 'month_str',
+          'opening_fuel', 'fuel_purchased', 'transfer_in', 'transfer_out', 'closing_fuel', 'diesel_price', 'purchases',
+          'hour_opening', 'hour_closing', 'manual_hours', 'manual_minutes', 'total_starts', 'testing_hours',
+          'kwh_opening', 'kwh_closing', 'kwh_multiplier', 'manual_kwh', 'actual_avg_pf',
+          'meter_reset', 'remarks', 'updated_by', 'created_by', 'created_at', 'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'generator_id', 'generator_name', 'capacity_kva', 'rated_pf', 'fuel_type',
+          'report_year', 'report_month', 'month_str',
+          'opening_fuel', 'fuel_purchased', 'transfer_in', 'transfer_out', 'closing_fuel', 'diesel_price', 'purchases',
+          'hour_opening', 'hour_closing', 'manual_hours', 'manual_minutes', 'total_starts', 'testing_hours',
+          'kwh_opening', 'kwh_closing', 'kwh_multiplier', 'manual_kwh', 'actual_avg_pf',
+          'meter_reset', 'remarks', 'updated_by', 'created_by', 'created_at', 'updated_at'
+        ])
+        && isValidId(data.generator_id)
+        && data.generator_name is string && data.generator_name.size() >= 1 && data.generator_name.size() <= 120
+        && data.capacity_kva is number && data.capacity_kva > 0 && data.capacity_kva <= 100000
+        && data.rated_pf is number && data.rated_pf > 0 && data.rated_pf <= 1
+        && data.fuel_type is string && data.fuel_type.size() >= 1 && data.fuel_type.size() <= 40
+        && data.report_year is int && data.report_year >= 2000 && data.report_year <= 2100
+        && data.report_month is int && data.report_month >= 1 && data.report_month <= 12
+        && data.month_str in ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12']
+        && data.opening_fuel is number && data.opening_fuel >= 0 && data.opening_fuel <= 500000
+        && data.fuel_purchased is number && data.fuel_purchased >= 0 && data.fuel_purchased <= 500000
+        && isOptNum(data.transfer_in, 0, 500000)
+        && isOptNum(data.transfer_out, 0, 500000)
+        && data.closing_fuel is number && data.closing_fuel >= 0 && data.closing_fuel <= 500000
+        && isOptNum(data.diesel_price, 0, 100000)
+        && data.purchases is list && data.purchases.size() <= 30
+        && (data.purchases.size() == 0 || isValidPurchaseItem(data.purchases[0]))
+        && isOptNum(data.hour_opening, 0, 10000000)
+        && isOptNum(data.hour_closing, 0, 10000000)
+        && isOptNum(data.manual_hours, 0, 744)
+        && isOptNum(data.manual_minutes, 0, 59)
+        && isOptNum(data.total_starts, 0, 10000)
+        && isOptNum(data.testing_hours, 0, 744)
+        && isOptNum(data.kwh_opening, 0, 1000000000)
+        && isOptNum(data.kwh_closing, 0, 1000000000)
+        && isOptNum(data.kwh_multiplier, 0, 100000)
+        && isOptNum(data.manual_kwh, 0, 1000000000)
+        && isOptNum(data.actual_avg_pf, 0, 1)
+        && data.meter_reset is bool
+        && isOptStr(data.remarks, 600)
+        && isValidId(data.updated_by)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidGeneratorThreshold(data) {
+      return data.keys().hasAll([
+          'generator_id', 'max_lph', 'min_lph', 'max_sfc', 'min_kwh_per_l',
+          'max_load_pct', 'warning_ratio', 'created_by', 'created_at', 'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'generator_id', 'max_lph', 'min_lph', 'max_sfc', 'min_kwh_per_l',
+          'max_load_pct', 'warning_ratio', 'created_by', 'created_at', 'updated_at'
+        ])
+        && isValidId(data.generator_id)
+        && isOptNum(data.max_lph, 0, 10000)
+        && isOptNum(data.min_lph, 0, 10000)
+        && isOptNum(data.max_sfc, 0, 100)
+        && isOptNum(data.min_kwh_per_l, 0, 100)
+        && isOptNum(data.max_load_pct, 0, 200)
+        && isOptNum(data.warning_ratio, 0.1, 1)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidDailyGeneratorLog(data) {
+      return data.keys().hasAll([
+          'generator_id', 'generator_name', 'capacity_kva', 'log_date', 'reading_time',
+          'prev_hour_reading', 'curr_hour_reading', 'daily_running_hours', 'cumulative_hours',
+          'meter_reset', 'reset_note',
+          'fuel_refill_liters', 'fuel_refill_date', 'diesel_received_liters',
+          'fuel_opening_stock', 'fuel_closing_stock',
+          'prev_kwh', 'curr_kwh',
+          'remarks', 'recorded_by', 'created_by', 'updated_by', 'created_at', 'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'generator_id', 'generator_name', 'capacity_kva', 'log_date', 'reading_time',
+          'prev_hour_reading', 'curr_hour_reading', 'daily_running_hours', 'cumulative_hours',
+          'meter_reset', 'reset_note',
+          'fuel_refill_liters', 'fuel_refill_date', 'diesel_received_liters',
+          'fuel_opening_stock', 'fuel_closing_stock',
+          'prev_kwh', 'curr_kwh',
+          'remarks', 'recorded_by', 'created_by', 'updated_by', 'created_at', 'updated_at'
+        ])
+        && isValidId(data.generator_id)
+        && data.generator_name is string && data.generator_name.size() >= 1 && data.generator_name.size() <= 120
+        && data.capacity_kva is number && data.capacity_kva > 0 && data.capacity_kva <= 100000
+        && data.log_date is string && data.log_date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isOptStr(data.reading_time, 16)
+        && isOptNum(data.prev_hour_reading, 0, 10000000)
+        && isOptNum(data.curr_hour_reading, 0, 10000000)
+        && isOptNum(data.daily_running_hours, 0, 2400)
+        && isOptNum(data.cumulative_hours, 0, 100000000)
+        && data.meter_reset is bool
+        && isOptStr(data.reset_note, 300)
+        && isOptNum(data.fuel_refill_liters, 0, 500000)
+        && isOptDate(data.fuel_refill_date)
+        && isOptNum(data.diesel_received_liters, 0, 500000)
+        && isOptNum(data.fuel_opening_stock, 0, 500000)
+        && isOptNum(data.fuel_closing_stock, 0, 500000)
+        && isOptNum(data.prev_kwh, 0, 1000000000)
+        && isOptNum(data.curr_kwh, 0, 1000000000)
+        && isOptStr(data.remarks, 600)
+        && isOptStr(data.recorded_by, 120)
+        && isValidId(data.created_by)
+        && isValidId(data.updated_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidGeneratorMaintenanceLog(data) {
+      return data.keys().hasAll([
+          'generator_id', 'generator_name', 'task_type', 'interval_hours',
+          'last_service_date', 'last_service_hours', 'technician', 'cost',
+          'remarks', 'created_by', 'updated_by', 'created_at', 'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'generator_id', 'generator_name', 'task_type', 'interval_hours',
+          'last_service_date', 'last_service_hours', 'technician', 'cost',
+          'remarks', 'created_by', 'updated_by', 'created_at', 'updated_at'
+        ])
+        && isValidId(data.generator_id)
+        && data.generator_name is string && data.generator_name.size() >= 1 && data.generator_name.size() <= 120
+        && data.task_type in [
+          'engine_oil', 'oil_filter', 'fuel_filter', 'air_filter',
+          'battery', 'coolant', 'general_service', 'hour_meter_replacement'
+        ]
+        && isOptNum(data.interval_hours, 1, 100000)
+        && isOptDate(data.last_service_date)
+        && data.last_service_hours is number && data.last_service_hours >= 0 && data.last_service_hours <= 100000000
+        && isOptStr(data.technician, 120)
+        && isOptNum(data.cost, 0, 100000000)
+        && isOptStr(data.remarks, 500)
+        && isValidId(data.created_by)
+        && isValidId(data.updated_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidHourMeterHistory(data) {
+      return data.keys().hasAll([
+          'daily_log_id', 'generator_id', 'log_date', 'action',
+          'old_reading', 'new_reading', 'reason', 'actor_uid', 'actor_name', 'created_at'
+        ])
+        && data.keys().hasOnly([
+          'daily_log_id', 'generator_id', 'log_date', 'action',
+          'old_reading', 'new_reading', 'reason', 'actor_uid', 'actor_name', 'created_at'
+        ])
+        && isValidId(data.daily_log_id)
+        && isValidId(data.generator_id)
+        && data.log_date is string && data.log_date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.action in ['edit', 'meter_reset', 'delete']
+        && isOptNum(data.old_reading, 0, 10000000)
+        && isOptNum(data.new_reading, 0, 10000000)
+        && isOptStr(data.reason, 400)
+        && isValidId(data.actor_uid)
+        && isOptStr(data.actor_name, 120)
+        && data.created_at is timestamp;
+    }
+
+    function isValidEnergyMeterReading(data) {
+      return data.keys().hasAll([
+          'reading_date', 'reading_time',
+          'total_kwh', 'peak_kwh', 'off_peak_kwh', 'kvah', 'kvarh',
+          'power_factor', 'load_kw', 'meter_reset', 'reset_note',
+          'remarks', 'operator_name',
+          'created_by', 'updated_by', 'created_at', 'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'reading_date', 'reading_time',
+          'total_kwh', 'peak_kwh', 'off_peak_kwh', 'kvah', 'kvarh',
+          'power_factor', 'load_kw', 'meter_reset', 'reset_note',
+          'remarks', 'operator_name',
+          'created_by', 'updated_by', 'created_at', 'updated_at'
+        ])
+        && data.reading_date is string && data.reading_date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isOptStr(data.reading_time, 16)
+        && data.total_kwh is number && data.total_kwh >= 0 && data.total_kwh <= 1000000000
+        && data.peak_kwh is number && data.peak_kwh >= 0 && data.peak_kwh <= 1000000000
+        && data.off_peak_kwh is number && data.off_peak_kwh >= 0 && data.off_peak_kwh <= 1000000000
+        && isOptNum(data.kvah, 0, 1000000000)
+        && isOptNum(data.kvarh, 0, 1000000000)
+        && isOptNum(data.power_factor, 0, 1)
+        && isOptNum(data.load_kw, 0, 100000)
+        && data.meter_reset is bool
+        && isOptStr(data.reset_note, 300)
+        && isOptStr(data.remarks, 600)
+        && isOptStr(data.operator_name, 120)
+        && isValidId(data.created_by)
+        && isValidId(data.updated_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidElectricityTariff(data) {
+      return data.keys().hasAll([
+          'name', 'effective_start', 'effective_end',
+          'peak_rate', 'off_peak_rate', 'flat_rate',
+          'demand_charge', 'demand_unit', 'fixed_charge', 'meter_rent',
+          'pf_penalty_rate', 'vat_percent', 'other_charges',
+          'created_by', 'updated_by', 'created_at', 'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'name', 'effective_start', 'effective_end',
+          'peak_rate', 'off_peak_rate', 'flat_rate',
+          'demand_charge', 'demand_unit', 'fixed_charge', 'meter_rent',
+          'pf_penalty_rate', 'vat_percent', 'other_charges',
+          'created_by', 'updated_by', 'created_at', 'updated_at'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.effective_start is string && data.effective_start.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isOptDate(data.effective_end)
+        && isOptNum(data.peak_rate, 0, 10000)
+        && isOptNum(data.off_peak_rate, 0, 10000)
+        && isOptNum(data.flat_rate, 0, 10000)
+        && isOptNum(data.demand_charge, 0, 1000000)
+        && data.demand_unit in ['kw', 'kva']
+        && isOptNum(data.fixed_charge, 0, 1000000)
+        && isOptNum(data.meter_rent, 0, 1000000)
+        && isOptNum(data.pf_penalty_rate, 0, 1000000)
+        && isOptNum(data.vat_percent, 0, 100)
+        && isOptNum(data.other_charges, 0, 1000000)
+        && isValidId(data.created_by)
+        && isValidId(data.updated_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidEnergyMeterSettings(data) {
+      return data.keys().hasAll([
+          'transformer_capacity_kva', 'system_voltage_hv', 'system_voltage_lv',
+          'meter_name', 'tolerance_kwh', 'target_pf',
+          'load_normal_pct', 'load_high_pct', 'no_load_loss_kw', 'full_load_loss_kw',
+          'updated_by', 'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'transformer_capacity_kva', 'system_voltage_hv', 'system_voltage_lv',
+          'meter_name', 'tolerance_kwh', 'target_pf',
+          'load_normal_pct', 'load_high_pct', 'no_load_loss_kw', 'full_load_loss_kw',
+          'updated_by', 'updated_at'
+        ])
+        && data.transformer_capacity_kva is number && data.transformer_capacity_kva > 0 && data.transformer_capacity_kva <= 100000
+        && isOptStr(data.system_voltage_hv, 40)
+        && isOptStr(data.system_voltage_lv, 40)
+        && isOptStr(data.meter_name, 80)
+        && isOptNum(data.tolerance_kwh, 0, 10000)
+        && isOptNum(data.target_pf, 0.1, 1)
+        && isOptNum(data.load_normal_pct, 1, 200)
+        && isOptNum(data.load_high_pct, 1, 200)
+        && isOptNum(data.no_load_loss_kw, 0, 10000)
+        && isOptNum(data.full_load_loss_kw, 0, 10000)
+        && isValidId(data.updated_by)
+        && data.updated_at is timestamp;
+    }
+
+    function isValidEnergyAuditLog(data) {
+      return data.keys().hasAll([
+          'reading_id', 'reading_date', 'action', 'old_total_kwh', 'new_total_kwh',
+          'reason', 'actor_uid', 'actor_name', 'created_at'
+        ])
+        && data.keys().hasOnly([
+          'reading_id', 'reading_date', 'action', 'old_total_kwh', 'new_total_kwh',
+          'reason', 'actor_uid', 'actor_name', 'created_at'
+        ])
+        && isValidId(data.reading_id)
+        && data.reading_date is string && data.reading_date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.action in ['edit', 'meter_reset', 'delete']
+        && isOptNum(data.old_total_kwh, 0, 1000000000)
+        && isOptNum(data.new_total_kwh, 0, 1000000000)
+        && isOptStr(data.reason, 400)
+        && isValidId(data.actor_uid)
+        && isOptStr(data.actor_name, 120)
+        && data.created_at is timestamp;
+    }
+
+    // ─────────────────────────────────────────────
+    // RBAC & Security Collections
+    // ─────────────────────────────────────────────
+    match /users/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && uid == request.auth.uid
+        && incoming().email == currentEmail()
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrapAdmin() && incoming().role == 'admin' && incoming().inviteId == 'bootstrap-admin')
+          || (
+            exists(/databases/$(database)/documents/invites/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.email == currentEmail()
+            && get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.active == true
+            && get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.claimed == false
+            && incoming().role == get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.role
+            && getAfter(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.claimed == true
+            && getAfter(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.claimedBy == request.auth.uid
+            && getAfter(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.active == false
+          )
+        );
+      allow update: if isVerified()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().inviteId == existing().inviteId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'role', 'status', 'updatedAt']))
+          || (request.auth.uid == uid && incoming().role == existing().role && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    match /invites/{inviteId} {
+      allow get: if isVerified() && isValidId(inviteId) && (isAdmin() || existing().email == currentEmail());
+      allow list: if isVerified() && (isAdmin() || resource.data.email == currentEmail());
+      allow create: if isAdmin()
+        && isValidId(inviteId)
+        && isValidStaffInvite(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().active == true
+        && incoming().claimed == false
+        && incoming().claimedBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(inviteId)
+        && isValidStaffInvite(incoming())
+        && incoming().email == existing().email
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'role', 'active', 'updatedAt']))
+          || (
+            existing().email == currentEmail()
+            && existing().active == true
+            && existing().claimed == false
+            && incoming().claimed == true
+            && incoming().claimedBy == request.auth.uid
+            && incoming().active == false
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['claimed', 'claimedBy', 'active', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(inviteId);
+    }
+
+    match /access_requests/{requestId} {
+      allow get: if isVerified() && isValidId(requestId) && (isAdmin() || existing().uid == request.auth.uid);
+      allow list: if isVerified() && (isAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(requestId)
+        && requestId == request.auth.uid
+        && isValidAccessRequest(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == currentEmail()
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(requestId)
+        && isValidAccessRequest(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(requestId) && (isAdmin() || existing().uid == request.auth.uid);
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isActiveStaff()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          (isBootstrapAdmin() && incoming().actorRole == 'admin')
+          || (exists(userDocPath()) && incoming().actorRole == get(userDocPath()).data.role)
+        );
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // ─────────────────────────────────────────────
+    // Admin-Managed Master Collections
+    // (Read: Active Staff · Create/Update/Delete: Admin Only)
+    // ─────────────────────────────────────────────
+    match /generators/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isAdmin() && isValidId(docId) && isValidGenerator(incoming()) && incoming().created_by == request.auth.uid && incoming().created_at == request.time && incoming().updated_at == request.time;
+      allow update: if isAdmin() && isValidId(docId) && isValidGenerator(incoming()) && incoming().created_by == existing().created_by && incoming().created_at == existing().created_at && incoming().updated_at == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'capacity_kva', 'rated_pf', 'tank_capacity', 'meter_available', 'service_hours', 'updated_at']);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /tanks/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isAdmin() && isValidId(docId) && isValidTank(incoming()) && incoming().created_by == request.auth.uid && incoming().created_at == request.time && incoming().updated_at == request.time;
+      allow update: if isAdmin() && isValidId(docId) && isValidTank(incoming()) && incoming().created_by == existing().created_by && incoming().created_at == existing().created_at && incoming().updated_at == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'capacity', 'minimum', 'updated_at']);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /tariffs/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isAdmin() && isValidId(docId) && isValidTariff(incoming()) && incoming().created_by == request.auth.uid && incoming().created_at == request.time && incoming().updated_at == request.time;
+      allow update: if isAdmin() && isValidId(docId) && isValidTariff(incoming()) && incoming().created_by == existing().created_by && incoming().created_at == existing().created_at && incoming().updated_at == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'effective', 'peak_rate', 'off_rate', 'flat_rate', 'demand_charge', 'fixed_charge', 'meter_rent', 'tax', 'updated_at']);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /equipment/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isAdmin() && isValidId(docId) && isValidEquipment(incoming()) && incoming().created_by == request.auth.uid && incoming().created_at == request.time && incoming().updated_at == request.time;
+      allow update: if isAdmin() && isValidId(docId) && isValidEquipment(incoming()) && incoming().created_by == existing().created_by && incoming().created_at == existing().created_at && incoming().updated_at == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'interval_days', 'interval_hours', 'updated_at']);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /budgets/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isAdmin() && isValidId(docId) && isValidBudget(incoming()) && incoming().created_by == request.auth.uid && incoming().created_at == request.time && incoming().updated_at == request.time;
+      allow update: if isAdmin() && isValidId(docId) && isValidBudget(incoming()) && incoming().created_by == existing().created_by && incoming().created_at == existing().created_at && incoming().updated_at == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['month', 'amount', 'updated_at']);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // ─────────────────────────────────────────────
+    // Operational Collections
+    // (Read: Active Staff · Create/Update: Operator & Admin · Delete: Admin Only)
+    // ─────────────────────────────────────────────
+    match /generator_logs/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin() && isValidId(docId) && isValidGeneratorLog(incoming()) && incoming().created_by == request.auth.uid && incoming().created_at == request.time && incoming().updated_at == request.time && exists(/databases/$(database)/documents/generators/$(incoming().generator_id));
+      allow update: if isOperatorOrAdmin() && isValidId(docId) && isValidGeneratorLog(incoming()) && incoming().created_by == existing().created_by && incoming().created_at == existing().created_at && incoming().updated_at == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'generator_id', 'hour_previous', 'hour_present', 'kwh_previous', 'kwh_present', 'multiplier', 'fuel_open', 'fuel_received', 'fuel_close', 'operator', 'remarks', 'updated_at']);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /sessions/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin() && isValidId(docId) && isValidSession(incoming()) && incoming().created_by == request.auth.uid && incoming().created_at == request.time && incoming().updated_at == request.time && exists(/databases/$(database)/documents/generator_logs/$(incoming().log_id));
+      allow update: if isOperatorOrAdmin() && isValidId(docId) && isValidSession(incoming()) && incoming().created_by == existing().created_by && incoming().created_at == existing().created_at && incoming().updated_at == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['log_id', 'start', 'stop', 'reason', 'updated_at']);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /fuel_transactions/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin() && isValidId(docId) && isValidFuelTransaction(incoming()) && incoming().created_by == request.auth.uid && incoming().created_at == request.time && incoming().updated_at == request.time && exists(/databases/$(database)/documents/tanks/$(incoming().tank_id));
+      allow update: if isOperatorOrAdmin() && isValidId(docId) && isValidFuelTransaction(incoming()) && incoming().created_by == existing().created_by && incoming().created_at == existing().created_at && incoming().updated_at == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'tank_id', 'type', 'litres', 'unit_price', 'supplier', 'invoice', 'remarks', 'updated_at']);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /energy_logs/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin() && isValidId(docId) && isValidEnergyLog(incoming()) && incoming().created_by == request.auth.uid && incoming().created_at == request.time && incoming().updated_at == request.time;
+      allow update: if isOperatorOrAdmin() && isValidId(docId) && isValidEnergyLog(incoming()) && incoming().created_by == existing().created_by && incoming().created_at == existing().created_at && incoming().updated_at == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'peak_previous', 'peak_present', 'off_previous', 'off_present', 'total_previous', 'total_present', 'multiplier', 'demand_kw', 'demand_kva', 'current_a', 'current_b', 'current_c', 'voltage_ab', 'voltage_bc', 'voltage_ca', 'power_factor', 'operator', 'updated_at']);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /inspections/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin() && isValidId(docId) && isValidInspection(incoming()) && incoming().created_by == request.auth.uid && incoming().created_at == request.time && incoming().updated_at == request.time && exists(/databases/$(database)/documents/equipment/$(incoming().equipment_id));
+      allow update: if isOperatorOrAdmin() && isValidId(docId) && isValidInspection(incoming()) && incoming().created_by == existing().created_by && incoming().created_at == existing().created_at && incoming().updated_at == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'equipment_id', 'temperature', 'oil_level', 'power_factor', 'loading', 'technician', 'remarks', 'updated_at']);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /maintenance/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin() && isValidId(docId) && isValidMaintenance(incoming()) && incoming().created_by == request.auth.uid && incoming().created_at == request.time && incoming().updated_at == request.time && exists(/databases/$(database)/documents/equipment/$(incoming().equipment_id));
+      allow update: if isOperatorOrAdmin() && isValidId(docId) && isValidMaintenance(incoming()) && incoming().created_by == existing().created_by && incoming().created_at == existing().created_at && incoming().updated_at == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['equipment_id', 'due_date', 'due_hours', 'status', 'cost', 'technician', 'remarks', 'updated_at']);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /expenses/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin() && isValidId(docId) && isValidExpense(incoming()) && incoming().created_by == request.auth.uid && incoming().created_at == request.time && incoming().updated_at == request.time;
+      allow update: if isOperatorOrAdmin() && isValidId(docId) && isValidExpense(incoming()) && incoming().created_by == existing().created_by && incoming().created_at == existing().created_at && incoming().updated_at == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'category', 'amount', 'remarks', 'updated_at']);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /monthly_generator_reports/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin()
+        && isValidId(docId)
+        && isValidMonthlyGeneratorReport(incoming())
+        && docId == (incoming().generator_id + '_' + string(incoming().report_year) + '_' + incoming().month_str)
+        && incoming().created_by == request.auth.uid
+        && incoming().updated_by == request.auth.uid
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isOperatorOrAdmin()
+        && isValidId(docId)
+        && isValidMonthlyGeneratorReport(incoming())
+        && incoming().generator_id == existing().generator_id
+        && incoming().report_year == existing().report_year
+        && incoming().report_month == existing().report_month
+        && incoming().month_str == existing().month_str
+        && incoming().created_by == existing().created_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_by == request.auth.uid
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'generator_name', 'capacity_kva', 'rated_pf', 'fuel_type',
+          'opening_fuel', 'fuel_purchased', 'transfer_in', 'transfer_out', 'closing_fuel', 'diesel_price', 'purchases',
+          'hour_opening', 'hour_closing', 'manual_hours', 'manual_minutes', 'total_starts', 'testing_hours',
+          'kwh_opening', 'kwh_closing', 'kwh_multiplier', 'manual_kwh', 'actual_avg_pf',
+          'meter_reset', 'remarks', 'updated_by', 'updated_at'
+        ]);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /generator_thresholds/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isAdmin()
+        && isValidId(docId)
+        && isValidGeneratorThreshold(incoming())
+        && docId == incoming().generator_id
+        && incoming().created_by == request.auth.uid
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isAdmin()
+        && isValidId(docId)
+        && isValidGeneratorThreshold(incoming())
+        && incoming().generator_id == existing().generator_id
+        && incoming().created_by == existing().created_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'max_lph', 'min_lph', 'max_sfc', 'min_kwh_per_l',
+          'max_load_pct', 'warning_ratio', 'updated_at'
+        ]);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /generator_daily_logs/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin()
+        && isValidId(docId)
+        && isValidDailyGeneratorLog(incoming())
+        && docId == (incoming().generator_id + '_' + incoming().log_date)
+        && incoming().created_by == request.auth.uid
+        && incoming().updated_by == request.auth.uid
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isOperatorOrAdmin()
+        && isValidId(docId)
+        && isValidDailyGeneratorLog(incoming())
+        && incoming().generator_id == existing().generator_id
+        && incoming().log_date == existing().log_date
+        && incoming().created_by == existing().created_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_by == request.auth.uid
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'generator_name', 'capacity_kva', 'reading_time',
+          'prev_hour_reading', 'curr_hour_reading', 'daily_running_hours', 'cumulative_hours',
+          'meter_reset', 'reset_note',
+          'fuel_refill_liters', 'fuel_refill_date', 'diesel_received_liters',
+          'fuel_opening_stock', 'fuel_closing_stock',
+          'prev_kwh', 'curr_kwh',
+          'remarks', 'recorded_by', 'updated_by', 'updated_at'
+        ]);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /generator_maintenance_logs/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin()
+        && isValidId(docId)
+        && isValidGeneratorMaintenanceLog(incoming())
+        && incoming().created_by == request.auth.uid
+        && incoming().updated_by == request.auth.uid
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isOperatorOrAdmin()
+        && isValidId(docId)
+        && isValidGeneratorMaintenanceLog(incoming())
+        && incoming().generator_id == existing().generator_id
+        && incoming().created_by == existing().created_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_by == request.auth.uid
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'generator_name', 'task_type', 'interval_hours',
+          'last_service_date', 'last_service_hours', 'technician', 'cost',
+          'remarks', 'updated_by', 'updated_at'
+        ]);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /generator_hour_meter_history/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin()
+        && isValidId(docId)
+        && isValidHourMeterHistory(incoming())
+        && incoming().actor_uid == request.auth.uid
+        && incoming().created_at == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /energy_meter_readings/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin()
+        && isValidId(docId)
+        && isValidEnergyMeterReading(incoming())
+        && docId == ('st_' + incoming().reading_date)
+        && incoming().created_by == request.auth.uid
+        && incoming().updated_by == request.auth.uid
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isOperatorOrAdmin()
+        && isValidId(docId)
+        && isValidEnergyMeterReading(incoming())
+        && incoming().reading_date == existing().reading_date
+        && incoming().created_by == existing().created_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_by == request.auth.uid
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'reading_time', 'total_kwh', 'peak_kwh', 'off_peak_kwh', 'kvah', 'kvarh',
+          'power_factor', 'load_kw', 'meter_reset', 'reset_note',
+          'remarks', 'operator_name', 'updated_by', 'updated_at'
+        ]);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /electricity_tariffs/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isAdmin()
+        && isValidId(docId)
+        && isValidElectricityTariff(incoming())
+        && incoming().created_by == request.auth.uid
+        && incoming().updated_by == request.auth.uid
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isAdmin()
+        && isValidId(docId)
+        && isValidElectricityTariff(incoming())
+        && incoming().created_by == existing().created_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_by == request.auth.uid
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'effective_start', 'effective_end',
+          'peak_rate', 'off_peak_rate', 'flat_rate',
+          'demand_charge', 'demand_unit', 'fixed_charge', 'meter_rent',
+          'pf_penalty_rate', 'vat_percent', 'other_charges',
+          'updated_by', 'updated_at'
+        ]);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /energy_meter_settings/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create, update: if isAdmin()
+        && docId == 'main_315kva'
+        && isValidEnergyMeterSettings(incoming())
+        && incoming().updated_by == request.auth.uid
+        && incoming().updated_at == request.time;
+      allow delete: if false;
+    }
+
+    match /energy_audit_logs/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId);
+      allow list: if isActiveStaff();
+      allow create: if isOperatorOrAdmin()
+        && isValidId(docId)
+        && isValidEnergyAuditLog(incoming())
+        && incoming().actor_uid == request.auth.uid
+        && incoming().created_at == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

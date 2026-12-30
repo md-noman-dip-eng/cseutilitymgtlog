@@ -1,0 +1,133 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", "Noto Sans Bengali", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", "Noto Sans Bengali", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --sums-header: #05402e;
+  --sums-aside-mobile: #053626;
+  --sums-accent: #00994d;
+  --sums-accent-hover: #007d3e;
+  --sums-notice: #d97706;
+  --sums-ink: #0f2f28;
+  --sums-bg: #e8f5ee;
+  --sums-surface: rgba(255, 255, 255, 0.9);
+  --sums-surface-border: rgba(0, 122, 61, 0.22);
+}
+
+.dark {
+  --sums-ink: #eefaf4;
+  --sums-bg: #051e19;
+  --sums-surface: rgba(7, 35, 30, 0.9);
+  --sums-surface-border: rgba(141, 198, 63, 0.24);
+}
+
+@layer base {
+  html, body {
+    margin: 0;
+    font-family: var(--font-sans);
+    color: var(--sums-ink);
+    background: var(--sums-bg);
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background:
+      linear-gradient(160deg, rgba(236, 250, 243, 0.86), rgba(212, 240, 228, 0.84)),
+      url("/assets/aistudio/file_00000000d06491f58fa8db6db83a1d64_d4e1238e.png") center / contain no-repeat;
+    background-color: #d9f2e6;
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  .dark body::before {
+    background:
+      linear-gradient(160deg, rgba(4, 28, 22, 0.88), rgba(6, 42, 34, 0.86)),
+      url("/assets/aistudio/file_00000000d06491f58fa8db6db83a1d64_d4e1238e.png") center / contain no-repeat;
+    background-color: #051e19;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.sums-glass {
+  background: var(--sums-surface);
+  border: 1px solid var(--sums-surface-border);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 34px rgba(5, 54, 38, 0.12);
+  animation: sumsRise 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dark .sums-glass {
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.32);
+}
+
+@keyframes sumsRise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sumsSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-sums-toast {
+  animation: sumsSlideIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sums-glass,
+  .animate-sums-toast {
+    animation: none !important;
+  }
+}
+
+@media print {
+  header,
+  aside,
+  .no-print,
+  form {
+    display: none !important;
+  }
+
+  body::before {
+    display: none !important;
+  }
+
+  main {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .sums-glass {
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}

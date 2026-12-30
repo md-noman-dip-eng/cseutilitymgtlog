@@ -1,0 +1,555 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authorized SUMS user profile with verified email and RBAC role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "operator", "viewer"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "department": { "type": "string", "maxLength": 60 },
+        "inviteId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "department", "inviteId", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "Staff Invite",
+      "description": "Admin-approved allowlist invitation preventing unauthorized registration.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 60 },
+        "role": { "type": "string", "enum": ["admin", "operator", "viewer"] },
+        "active": { "type": "boolean" },
+        "claimed": { "type": "boolean" },
+        "claimedBy": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "department", "role", "active", "claimed", "claimedBy", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AccessRequest": {
+      "title": "Access Request",
+      "description": "Pending request submitted by an uninvited verified user awaiting Admin approval.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 60 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "department", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Immutable operational and access control audit entry.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "maxLength": 80 },
+        "actorRole": { "type": "string", "enum": ["admin", "operator", "viewer"] },
+        "action": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetType": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "Generator": {
+      "title": "Generator",
+      "description": "Backup generator master unit.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "capacity_kva": { "type": "number" },
+        "rated_pf": { "type": "number" },
+        "tank_capacity": { "type": "number" },
+        "meter_available": { "type": "boolean" },
+        "service_hours": { "type": "number" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "capacity_kva", "rated_pf", "tank_capacity", "meter_available", "service_hours", "created_by", "created_at", "updated_at"]
+    },
+    "GeneratorLog": {
+      "title": "Generator Log",
+      "description": "Daily generator meter and diesel fuel reading.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "maxLength": 20 },
+        "generator_id": { "type": "string", "maxLength": 128 },
+        "hour_previous": { "type": "number" },
+        "hour_present": { "type": "number" },
+        "kwh_previous": { "type": "number" },
+        "kwh_present": { "type": "number" },
+        "multiplier": { "type": "number" },
+        "fuel_open": { "type": "number" },
+        "fuel_received": { "type": "number" },
+        "fuel_close": { "type": "number" },
+        "operator": { "type": "string", "maxLength": 120 },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "generator_id", "hour_previous", "hour_present", "kwh_previous", "kwh_present", "multiplier", "fuel_open", "fuel_received", "fuel_close", "operator", "remarks", "created_by", "created_at", "updated_at"]
+    },
+    "RunningSession": {
+      "title": "Running Session",
+      "description": "Generator start/stop running session.",
+      "type": "object",
+      "properties": {
+        "log_id": { "type": "string", "maxLength": 128 },
+        "start": { "type": "string", "maxLength": 40 },
+        "stop": { "type": "string", "maxLength": 40 },
+        "reason": { "type": "string", "maxLength": 400 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["log_id", "start", "stop", "reason", "created_by", "created_at", "updated_at"]
+    },
+    "FuelTank": {
+      "title": "Fuel Tank",
+      "description": "Office diesel storage tank.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "capacity": { "type": "number" },
+        "minimum": { "type": "number" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "capacity", "minimum", "created_by", "created_at", "updated_at"]
+    },
+    "FuelTransaction": {
+      "title": "Fuel Transaction",
+      "description": "Diesel purchase, transfer, consumption, or adjustment.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "maxLength": 20 },
+        "tank_id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["purchase", "transfer_in", "transfer_out", "consumption", "adjustment"] },
+        "litres": { "type": "number" },
+        "unit_price": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 160 },
+        "invoice": { "type": "string", "maxLength": 120 },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "tank_id", "type", "litres", "unit_price", "supplier", "invoice", "remarks", "created_by", "created_at", "updated_at"]
+    },
+    "EnergyLog": {
+      "title": "Energy Log",
+      "description": "Grid energy meter reading with peak/off-peak, demand, currents, voltages, and power factor.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "maxLength": 20 },
+        "peak_previous": { "type": "number" },
+        "peak_present": { "type": "number" },
+        "off_previous": { "type": "number" },
+        "off_present": { "type": "number" },
+        "total_previous": { "type": "number" },
+        "total_present": { "type": "number" },
+        "multiplier": { "type": "number" },
+        "demand_kw": { "type": "number" },
+        "demand_kva": { "type": "number" },
+        "current_a": { "type": "number" },
+        "current_b": { "type": "number" },
+        "current_c": { "type": "number" },
+        "voltage_ab": { "type": "number" },
+        "voltage_bc": { "type": "number" },
+        "voltage_ca": { "type": "number" },
+        "power_factor": { "type": "number" },
+        "operator": { "type": "string", "maxLength": 120 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "peak_previous", "peak_present", "off_previous", "off_present", "total_previous", "total_present", "multiplier", "demand_kw", "demand_kva", "current_a", "current_b", "current_c", "voltage_ab", "voltage_bc", "voltage_ca", "power_factor", "operator", "created_by", "created_at", "updated_at"]
+    },
+    "Tariff": {
+      "title": "Tariff",
+      "description": "Electricity billing tariff rates.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "effective": { "type": "string", "maxLength": 20 },
+        "peak_rate": { "type": "number" },
+        "off_rate": { "type": "number" },
+        "flat_rate": { "type": "number" },
+        "demand_charge": { "type": "number" },
+        "fixed_charge": { "type": "number" },
+        "meter_rent": { "type": "number" },
+        "tax": { "type": "number" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "effective", "peak_rate", "off_rate", "flat_rate", "demand_charge", "fixed_charge", "meter_rent", "tax", "created_by", "created_at", "updated_at"]
+    },
+    "Equipment": {
+      "title": "Equipment",
+      "description": "Substation equipment registry.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 80 },
+        "interval_days": { "type": "number" },
+        "interval_hours": { "type": "number" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "interval_days", "interval_hours", "created_by", "created_at", "updated_at"]
+    },
+    "Inspection": {
+      "title": "Inspection",
+      "description": "Equipment inspection log.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "maxLength": 20 },
+        "equipment_id": { "type": "string", "maxLength": 128 },
+        "temperature": { "type": "number" },
+        "oil_level": { "type": "string", "maxLength": 80 },
+        "power_factor": { "type": "number" },
+        "loading": { "type": "number" },
+        "technician": { "type": "string", "maxLength": 120 },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "equipment_id", "temperature", "oil_level", "power_factor", "loading", "technician", "remarks", "created_by", "created_at", "updated_at"]
+    },
+    "Maintenance": {
+      "title": "Maintenance",
+      "description": "Scheduled and completed equipment maintenance record.",
+      "type": "object",
+      "properties": {
+        "equipment_id": { "type": "string", "maxLength": 128 },
+        "due_date": { "type": "string", "maxLength": 20 },
+        "due_hours": { "type": "number" },
+        "status": { "type": "string", "maxLength": 60 },
+        "cost": { "type": "number" },
+        "technician": { "type": "string", "maxLength": 120 },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["equipment_id", "due_date", "due_hours", "status", "cost", "technician", "remarks", "created_by", "created_at", "updated_at"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Utility and substation operating expense record.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "maxLength": 20 },
+        "category": { "type": "string", "maxLength": 100 },
+        "amount": { "type": "number" },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "category", "amount", "remarks", "created_by", "created_at", "updated_at"]
+    },
+    "Budget": {
+      "title": "Budget",
+      "description": "Monthly operating budget target.",
+      "type": "object",
+      "properties": {
+        "month": { "type": "string", "maxLength": 20 },
+        "amount": { "type": "number" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["month", "amount", "created_by", "created_at", "updated_at"]
+    },
+    "MonthlyGeneratorReport": {
+      "title": "Monthly Generator Report",
+      "description": "Consolidated monthly diesel generator fuel, runtime, and electrical performance report.",
+      "type": "object",
+      "properties": {
+        "generator_id": { "type": "string", "maxLength": 128 },
+        "generator_name": { "type": "string", "maxLength": 120 },
+        "capacity_kva": { "type": "number" },
+        "rated_pf": { "type": "number" },
+        "fuel_type": { "type": "string", "maxLength": 40 },
+        "report_year": { "type": "integer" },
+        "report_month": { "type": "integer" },
+        "month_str": { "type": "string", "maxLength": 2 },
+        "opening_fuel": { "type": "number" },
+        "fuel_purchased": { "type": "number" },
+        "transfer_in": { "type": "number" },
+        "transfer_out": { "type": "number" },
+        "closing_fuel": { "type": "number" },
+        "diesel_price": { "type": "number" },
+        "purchases": { "type": "array", "maxItems": 30 },
+        "hour_opening": { "type": "number" },
+        "hour_closing": { "type": "number" },
+        "manual_hours": { "type": "number" },
+        "manual_minutes": { "type": "number" },
+        "total_starts": { "type": "number" },
+        "testing_hours": { "type": "number" },
+        "kwh_opening": { "type": "number" },
+        "kwh_closing": { "type": "number" },
+        "kwh_multiplier": { "type": "number" },
+        "manual_kwh": { "type": "number" },
+        "actual_avg_pf": { "type": "number" },
+        "meter_reset": { "type": "boolean" },
+        "remarks": { "type": "string", "maxLength": 600 },
+        "updated_by": { "type": "string", "maxLength": 128 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "generator_id", "generator_name", "capacity_kva", "rated_pf", "fuel_type",
+        "report_year", "report_month", "month_str", "opening_fuel", "fuel_purchased",
+        "transfer_in", "transfer_out", "closing_fuel", "diesel_price", "purchases",
+        "hour_opening", "hour_closing", "manual_hours", "manual_minutes", "total_starts",
+        "testing_hours", "kwh_opening", "kwh_closing", "kwh_multiplier", "manual_kwh",
+        "actual_avg_pf", "meter_reset", "remarks", "updated_by", "created_by", "created_at", "updated_at"
+      ]
+    },
+    "GeneratorThreshold": {
+      "title": "Generator Alert Threshold",
+      "description": "Admin-configurable fuel consumption and load alert thresholds per generator.",
+      "type": "object",
+      "properties": {
+        "generator_id": { "type": "string", "maxLength": 128 },
+        "max_lph": { "type": "number" },
+        "min_lph": { "type": "number" },
+        "max_sfc": { "type": "number" },
+        "min_kwh_per_l": { "type": "number" },
+        "max_load_pct": { "type": "number" },
+        "warning_ratio": { "type": "number" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "generator_id", "max_lph", "min_lph", "max_sfc", "min_kwh_per_l",
+        "max_load_pct", "warning_ratio", "created_by", "created_at", "updated_at"
+      ]
+    },
+    "DailyGeneratorLog": {
+      "title": "Daily Generator Log",
+      "description": "Once-every-morning generator hour meter reading, running hours, optional fuel and kWh record.",
+      "type": "object",
+      "properties": {
+        "generator_id": { "type": "string", "maxLength": 128 },
+        "generator_name": { "type": "string", "maxLength": 120 },
+        "capacity_kva": { "type": "number" },
+        "log_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "reading_time": { "type": "string", "maxLength": 16 },
+        "prev_hour_reading": { "type": "number" },
+        "curr_hour_reading": { "type": "number" },
+        "daily_running_hours": { "type": "number" },
+        "cumulative_hours": { "type": "number" },
+        "meter_reset": { "type": "boolean" },
+        "reset_note": { "type": "string", "maxLength": 300 },
+        "fuel_refill_liters": { "type": "number" },
+        "fuel_refill_date": { "type": "string", "maxLength": 20 },
+        "diesel_received_liters": { "type": "number" },
+        "fuel_opening_stock": { "type": "number" },
+        "fuel_closing_stock": { "type": "number" },
+        "prev_kwh": { "type": "number" },
+        "curr_kwh": { "type": "number" },
+        "remarks": { "type": "string", "maxLength": 600 },
+        "recorded_by": { "type": "string", "maxLength": 120 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "updated_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "generator_id", "generator_name", "capacity_kva", "log_date", "reading_time",
+        "prev_hour_reading", "curr_hour_reading", "daily_running_hours", "cumulative_hours",
+        "meter_reset", "reset_note", "fuel_refill_liters", "fuel_refill_date",
+        "diesel_received_liters", "fuel_opening_stock", "fuel_closing_stock",
+        "prev_kwh", "curr_kwh", "remarks", "recorded_by",
+        "created_by", "updated_by", "created_at", "updated_at"
+      ]
+    },
+    "GeneratorMaintenanceLog": {
+      "title": "Generator Maintenance Log",
+      "description": "Cumulative running-hour based preventive maintenance log per generator.",
+      "type": "object",
+      "properties": {
+        "generator_id": { "type": "string", "maxLength": 128 },
+        "generator_name": { "type": "string", "maxLength": 120 },
+        "task_type": { "type": "string", "enum": ["engine_oil", "oil_filter", "fuel_filter", "air_filter", "battery", "coolant", "general_service", "hour_meter_replacement"] },
+        "interval_hours": { "type": "number" },
+        "last_service_date": { "type": "string", "maxLength": 20 },
+        "last_service_hours": { "type": "number" },
+        "technician": { "type": "string", "maxLength": 120 },
+        "cost": { "type": "number" },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "updated_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "generator_id", "generator_name", "task_type", "interval_hours",
+        "last_service_date", "last_service_hours", "technician", "cost",
+        "remarks", "created_by", "updated_by", "created_at", "updated_at"
+      ]
+    },
+    "HourMeterHistory": {
+      "title": "Hour Meter Audit History",
+      "description": "Immutable audit record for edited or reset generator hour meter readings.",
+      "type": "object",
+      "properties": {
+        "daily_log_id": { "type": "string", "maxLength": 128 },
+        "generator_id": { "type": "string", "maxLength": 128 },
+        "log_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "action": { "type": "string", "enum": ["edit", "meter_reset", "delete"] },
+        "old_reading": { "type": "number" },
+        "new_reading": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 400 },
+        "actor_uid": { "type": "string", "maxLength": 128 },
+        "actor_name": { "type": "string", "maxLength": 120 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "daily_log_id", "generator_id", "log_date", "action",
+        "old_reading", "new_reading", "reason", "actor_uid", "actor_name", "created_at"
+      ]
+    },
+    "EnergyMeterReading": {
+      "title": "Energy Meter Reading",
+      "description": "Cumulative ST Energy Meter reading for the 315 kVA three-phase transformer.",
+      "type": "object",
+      "properties": {
+        "reading_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "reading_time": { "type": "string", "maxLength": 16 },
+        "total_kwh": { "type": "number" },
+        "peak_kwh": { "type": "number" },
+        "off_peak_kwh": { "type": "number" },
+        "kvah": { "type": "number" },
+        "kvarh": { "type": "number" },
+        "power_factor": { "type": "number" },
+        "load_kw": { "type": "number" },
+        "meter_reset": { "type": "boolean" },
+        "reset_note": { "type": "string", "maxLength": 300 },
+        "remarks": { "type": "string", "maxLength": 600 },
+        "operator_name": { "type": "string", "maxLength": 120 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "updated_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reading_date", "reading_time", "total_kwh", "peak_kwh", "off_peak_kwh", "kvah", "kvarh", "power_factor", "load_kw", "meter_reset", "reset_note", "remarks", "operator_name", "created_by", "updated_by", "created_at", "updated_at"]
+    },
+    "ElectricityTariff": {
+      "title": "Electricity Tariff",
+      "description": "Date-effective dynamic electricity tariff schedule (Admin managed).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "effective_start": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "effective_end": { "type": "string", "maxLength": 20 },
+        "peak_rate": { "type": "number" },
+        "off_peak_rate": { "type": "number" },
+        "flat_rate": { "type": "number" },
+        "demand_charge": { "type": "number" },
+        "demand_unit": { "type": "string", "enum": ["kw", "kva"] },
+        "fixed_charge": { "type": "number" },
+        "meter_rent": { "type": "number" },
+        "pf_penalty_rate": { "type": "number" },
+        "vat_percent": { "type": "number" },
+        "other_charges": { "type": "number" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "updated_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "effective_start", "effective_end", "peak_rate", "off_peak_rate", "flat_rate", "demand_charge", "demand_unit", "fixed_charge", "meter_rent", "pf_penalty_rate", "vat_percent", "other_charges", "created_by", "updated_by", "created_at", "updated_at"]
+    },
+    "EnergyMeterSettings": {
+      "title": "Energy Meter & Transformer Settings",
+      "description": "Admin-configurable 315 kVA transformer ratings, tolerance, and loading thresholds.",
+      "type": "object",
+      "properties": {
+        "transformer_capacity_kva": { "type": "number" },
+        "system_voltage_hv": { "type": "string", "maxLength": 40 },
+        "system_voltage_lv": { "type": "string", "maxLength": 40 },
+        "meter_name": { "type": "string", "maxLength": 80 },
+        "tolerance_kwh": { "type": "number" },
+        "target_pf": { "type": "number" },
+        "load_normal_pct": { "type": "number" },
+        "load_high_pct": { "type": "number" },
+        "no_load_loss_kw": { "type": "number" },
+        "full_load_loss_kw": { "type": "number" },
+        "updated_by": { "type": "string", "maxLength": 128 },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["transformer_capacity_kva", "system_voltage_hv", "system_voltage_lv", "meter_name", "tolerance_kwh", "target_pf", "load_normal_pct", "load_high_pct", "no_load_loss_kw", "full_load_loss_kw", "updated_by", "updated_at"]
+    },
+    "EnergyAuditLog": {
+      "title": "Energy Audit Log",
+      "description": "Immutable edit/reset/delete audit record for ST Energy Meter readings.",
+      "type": "object",
+      "properties": {
+        "reading_id": { "type": "string", "maxLength": 128 },
+        "reading_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "action": { "type": "string", "enum": ["edit", "meter_reset", "delete"] },
+        "old_total_kwh": { "type": "number" },
+        "new_total_kwh": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 400 },
+        "actor_uid": { "type": "string", "maxLength": 128 },
+        "actor_name": { "type": "string", "maxLength": 120 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reading_id", "reading_date", "action", "old_total_kwh", "new_total_kwh", "reason", "actor_uid", "actor_name", "created_at"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Verified office users and RBAC roles." },
+    "/invites/{inviteId}": { "schema": { "$ref": "#/entities/StaffInvite" }, "description": "Admin-managed allowlist preventing unauthorized registration." },
+    "/access_requests/{requestId}": { "schema": { "$ref": "#/entities/AccessRequest" }, "description": "Pending access requests awaiting Admin approval." },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Append-only operational and security audit log." },
+    "/generators/{docId}": { "schema": { "$ref": "#/entities/Generator" }, "description": "Generator units (Admin write)." },
+    "/generator_logs/{docId}": { "schema": { "$ref": "#/entities/GeneratorLog" }, "description": "Generator meter and fuel logs (Operator/Admin write)." },
+    "/sessions/{docId}": { "schema": { "$ref": "#/entities/RunningSession" }, "description": "Generator running sessions (Operator/Admin write)." },
+    "/tanks/{docId}": { "schema": { "$ref": "#/entities/FuelTank" }, "description": "Diesel storage tanks (Admin write)." },
+    "/fuel_transactions/{docId}": { "schema": { "$ref": "#/entities/FuelTransaction" }, "description": "Fuel transactions (Operator/Admin write)." },
+    "/energy_logs/{docId}": { "schema": { "$ref": "#/entities/EnergyLog" }, "description": "Grid energy meter logs (Operator/Admin write)." },
+    "/tariffs/{docId}": { "schema": { "$ref": "#/entities/Tariff" }, "description": "Tariff rate tables (Admin write)." },
+    "/equipment/{docId}": { "schema": { "$ref": "#/entities/Equipment" }, "description": "Substation equipment (Admin write)." },
+    "/inspections/{docId}": { "schema": { "$ref": "#/entities/Inspection" }, "description": "Inspection records (Operator/Admin write)." },
+    "/maintenance/{docId}": { "schema": { "$ref": "#/entities/Maintenance" }, "description": "Maintenance records (Operator/Admin write)." },
+    "/expenses/{docId}": { "schema": { "$ref": "#/entities/Expense" }, "description": "Expense entries (Operator/Admin write)." },
+    "/budgets/{docId}": { "schema": { "$ref": "#/entities/Budget" }, "description": "Monthly budgets (Admin write)." },
+    "/monthly_generator_reports/{docId}": { "schema": { "$ref": "#/entities/MonthlyGeneratorReport" }, "description": "Monthly generator fuel & performance reports with deterministic ID preventing duplicates (Operator/Admin write, Admin delete)." },
+    "/generator_thresholds/{docId}": { "schema": { "$ref": "#/entities/GeneratorThreshold" }, "description": "Per-generator alert thresholds (Admin write)." },
+    "/generator_daily_logs/{docId}": { "schema": { "$ref": "#/entities/DailyGeneratorLog" }, "description": "Once-daily morning generator hour meter logs with deterministic ID generator_id_YYYY-MM-DD (Operator/Admin write, Admin delete)." },
+    "/generator_maintenance_logs/{docId}": { "schema": { "$ref": "#/entities/GeneratorMaintenanceLog" }, "description": "Preventive maintenance logs based on cumulative running hours (Operator/Admin write, Admin delete)." },
+    "/generator_hour_meter_history/{docId}": { "schema": { "$ref": "#/entities/HourMeterHistory" }, "description": "Immutable audit trail for edited, reset, or deleted hour meter readings." },
+    "/energy_meter_readings/{docId}": { "schema": { "$ref": "#/entities/EnergyMeterReading" }, "description": "ST Energy Meter cumulative daily readings with deterministic ID st_YYYY-MM-DD." },
+    "/electricity_tariffs/{docId}": { "schema": { "$ref": "#/entities/ElectricityTariff" }, "description": "Date-effective electricity tariffs (Admin write)." },
+    "/energy_meter_settings/{docId}": { "schema": { "$ref": "#/entities/EnergyMeterSettings" }, "description": "315 kVA transformer & meter configuration (Admin write)." },
+    "/energy_audit_logs/{docId}": { "schema": { "$ref": "#/entities/EnergyAuditLog" }, "description": "Immutable audit trail for energy meter edits/resets/deletions." }
+  }
+}
