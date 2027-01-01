@@ -132,11 +132,13 @@ export function getFriendlyAuthError(error: unknown): { title: string; descripti
         title: 'Pop-up blocked by browser',
         description: 'Allow pop-ups for this site to sign in with Google.',
       };
-    case 'auth/unauthorized-domain':
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'your hosting domain';
       return {
         title: 'Domain not authorized',
-        description: 'Add your hosting domain (e.g., *.pages.dev) under Firebase Console → Authentication → Settings → Authorized domains.',
+        description: `Add "${host}" inside Firebase project "${firebaseConfig.projectId}" → Authentication → Settings → Authorized domains.`,
       };
+    }
     case 'auth/requires-recent-login':
       return {
         title: 'Please sign in again',
