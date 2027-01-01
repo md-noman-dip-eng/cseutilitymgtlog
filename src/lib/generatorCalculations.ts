@@ -1,5 +1,3 @@
-import type { Timestamp } from 'firebase/firestore';
-
 export type GeneratorPresetId = 'gen-50' | 'gen-300' | 'gen-400';
 
 export interface GeneratorPreset {
@@ -105,10 +103,10 @@ export interface MonthlyGeneratorReportInput {
 export interface MonthlyGeneratorReport extends MonthlyGeneratorReportInput {
   id: string;
   month_str: string;
-  updated_by?: string;
-  created_by?: string;
-  created_at?: Timestamp | null;
-  updated_at?: Timestamp | null;
+  updated_by?: string | null;
+  created_by?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface GeneratorThreshold {
@@ -119,9 +117,9 @@ export interface GeneratorThreshold {
   min_kwh_per_l: number | null;
   max_load_pct: number | null;
   warning_ratio: number | null;
-  created_by?: string;
-  created_at?: Timestamp | null;
-  updated_at?: Timestamp | null;
+  created_by?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export const DEFAULT_THRESHOLDS: Record<string, Omit<GeneratorThreshold, 'created_by' | 'created_at' | 'updated_at'>> = {

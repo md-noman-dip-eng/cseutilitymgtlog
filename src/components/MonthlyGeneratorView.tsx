@@ -56,7 +56,7 @@ import {
   saveGeneratorThreshold,
   saveMonthlyGeneratorReport,
 } from '../lib/sumsService';
-import { getFriendlyFirestoreError } from '../lib/firebase';
+import { getFriendlyDbError } from '../lib/supabase';
 import { useToast } from './ToastProvider';
 
 type SubTab = 'dashboard' | 'entry' | 'reports' | 'alerts' | 'tools';
@@ -192,7 +192,7 @@ export function MonthlyGeneratorView({ bn, user }: { bn: boolean; user: UserProf
       setThresholds(thresh);
       setThreshDrafts(thresh);
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     } finally {
       setLoading(false);
@@ -481,7 +481,7 @@ export function MonthlyGeneratorView({ bn, user }: { bn: boolean; user: UserProf
           bn ? 'এই জেনারেটর ও মাসের রিপোর্ট ইতিমধ্যে আছে। ওভাররাইট করতে নিশ্চিত করুন।' : 'A report already exists for this generator and month. Confirm to overwrite.'
         );
       } else {
-        const fr = getFriendlyFirestoreError(error);
+        const fr = getFriendlyDbError(error, bn);
         notify('error', fr.title, fr.description);
       }
     } finally {
@@ -532,7 +532,7 @@ export function MonthlyGeneratorView({ bn, user }: { bn: boolean; user: UserProf
       setDeleteTarget(null);
       await loadData();
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     }
   };
@@ -554,7 +554,7 @@ export function MonthlyGeneratorView({ bn, user }: { bn: boolean; user: UserProf
       notify('success', bn ? 'অ্যালার্ট সীমা সংরক্ষিত হয়েছে' : 'Alert thresholds updated', genId);
       await loadData();
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     }
   };

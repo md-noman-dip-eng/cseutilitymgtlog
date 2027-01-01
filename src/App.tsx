@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import type { User } from '@supabase/supabase-js';
 import {
   SUMS_COLLECTIONS,
   VIEW_LABELS,
@@ -11,7 +11,7 @@ import {
   type SumsView,
   type UserProfile,
 } from './data/sumsSchema';
-import { auth, getFriendlyFirestoreError, testConnection } from './lib/firebase';
+import { getFriendlyDbError, isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   ensureOrClaimUserProfile,
   fetchAccessRequests,
@@ -52,7 +52,8 @@ function SumsApp() {
   const [statusMessage, setStatusMessage] = useState<string>('');
 
   const [authReady, setAuthReady] = useState(false);
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isRecoveryMode, setIsRecoveryMode] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [pendingRequest, setPendingRequest] = useState<AccessRequest | null>(null);
 
@@ -71,10 +72,6 @@ function SumsApp() {
       // ignore storage errors
     }
   }, [dark]);
-
-  useEffect(() => {
-    void testConnection();
-  }, []);
 
   const loadAll = useCallback(
     async (active: UserProfile) => {
@@ -101,30 +98,36 @@ function SumsApp() {
           setAuditLogs(aud);
         }
       } catch (error) {
-        const fr = getFriendlyFirestoreError(error);
+        const fr = getFriendlyDbError(error, bn);
         setStatusMessage(`${fr.title}: ${fr.description}`);
         notify('error', fr.title, fr.description);
       } finally {
         setLoading(false);
       }
     },
-    [notify]
+    [bn, notify]
   );
 
   const resolveUser = useCallback(
-    async (fbUser: User | null) => {
-      setFirebaseUser(fbUser);
-      if (!fbUser || !fbUser.email || !fbUser.emailVerified) {
+    async (sbUser: User | null) => {
+      setAuthUser(sbUser);
+      if (!sbUser || !sbUser.email || !sbUser.email_confirmed_at) {
         setProfile(null);
         setPendingRequest(null);
         setAuthReady(true);
         return;
       }
+      const metaName =
+        typeof sbUser.user_metadata?.full_name === 'string'
+          ? sbUser.user_metadata.full_name
+          : typeof sbUser.user_metadata?.display_name === 'string'
+            ? sbUser.user_metadata.display_name
+            : null;
       try {
         const { profile: resolved, pendingRequest: req } = await ensureOrClaimUserProfile({
-          uid: fbUser.uid,
-          email: fbUser.email,
-          displayName: fbUser.displayName,
+          uid: sbUser.id,
+          email: sbUser.email,
+          displayName: metaName,
         });
         setProfile(resolved);
         setPendingRequest(req);
@@ -132,7 +135,7 @@ function SumsApp() {
           await loadAll(resolved);
         }
       } catch (error) {
-        const fr = getFriendlyFirestoreError(error);
+        const fr = getFriendlyDbError(error, bn);
         setStatusMessage(`${fr.title}: ${fr.description}`);
         notify('error', fr.title, fr.description);
         setProfile(null);
@@ -140,20 +143,46 @@ function SumsApp() {
         setAuthReady(true);
       }
     },
-    [loadAll, notify]
+    [bn, loadAll, notify]
   );
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => {
-      void resolveUser(u);
+    if (!isSupabaseConfigured) {
+      setAuthReady(true);
+      return;
+    }
+
+    let mounted = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!mounted) return;
+      void resolveUser(data.session?.user ?? null);
     });
-    return unsub;
+
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsRecoveryMode(true);
+        setAuthUser(session?.user ?? null);
+        setAuthReady(true);
+        return;
+      }
+      if (event === 'SIGNED_OUT') {
+        setIsRecoveryMode(false);
+      }
+      void resolveUser(session?.user ?? null);
+    });
+
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+    };
   }, [resolveUser]);
 
   const handleLogout = async () => {
-    await signOut(auth);
+    await supabase.auth.signOut();
     setProfile(null);
     setPendingRequest(null);
+    setIsRecoveryMode(false);
     setAllData(EMPTY_DATA);
     setUsers([]);
     setInvites([]);
@@ -176,17 +205,22 @@ function SumsApp() {
     );
   }
 
-  if (!firebaseUser || !firebaseUser.emailVerified || !profile || profile.status === 'suspended') {
+  if (isRecoveryMode || !authUser || !authUser.email_confirmed_at || !profile || profile.status === 'suspended') {
     return (
       <SumsAuth
         bn={bn}
         dark={dark}
         onToggleLang={() => setBn((v) => !v)}
         onToggleTheme={() => setDark((v) => !v)}
-        currentUser={firebaseUser}
+        currentUser={authUser}
+        isRecoveryMode={isRecoveryMode}
+        onClearRecovery={() => setIsRecoveryMode(false)}
         pendingRequest={pendingRequest}
         isSuspended={profile?.status === 'suspended'}
-        onRefreshSession={() => resolveUser(auth.currentUser)}
+        onRefreshSession={async () => {
+          const { data } = await supabase.auth.getUser();
+          await resolveUser(data.user ?? null);
+        }}
         onRequestSubmitted={(r) => setPendingRequest(r)}
       />
     );
@@ -207,7 +241,7 @@ function SumsApp() {
           ☰
         </button>
         <img
-          src="/assets/aistudio/file_00000000d06491f58fa8db6db83a1d64_d4e1238e.png"
+          src={`${import.meta.env.BASE_URL}assets/aistudio/file_00000000d06491f58fa8db6db83a1d64_d4e1238e.png`}
           alt="CSE"
           className="hidden sm:block h-9 w-auto rounded-md object-contain bg-[#05402e] border border-white/25 shrink-0"
         />

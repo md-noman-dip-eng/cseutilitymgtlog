@@ -17,6 +17,7 @@
   --sums-bg: #e8f5ee;
   --sums-surface: rgba(255, 255, 255, 0.9);
   --sums-surface-border: rgba(0, 122, 61, 0.22);
+  --sums-bg-image: none;
 }
 
 .dark {
@@ -40,7 +41,7 @@
     inset: 0;
     background:
       linear-gradient(160deg, rgba(236, 250, 243, 0.86), rgba(212, 240, 228, 0.84)),
-      url("/assets/aistudio/file_00000000d06491f58fa8db6db83a1d64_d4e1238e.png") center / contain no-repeat;
+      var(--sums-bg-image) center / contain no-repeat;
     background-color: #d9f2e6;
     z-index: -1;
     pointer-events: none;
@@ -49,7 +50,7 @@
   .dark body::before {
     background:
       linear-gradient(160deg, rgba(4, 28, 22, 0.88), rgba(6, 42, 34, 0.86)),
-      url("/assets/aistudio/file_00000000d06491f58fa8db6db83a1d64_d4e1238e.png") center / contain no-repeat;
+      var(--sums-bg-image) center / contain no-repeat;
     background-color: #051e19;
   }
 

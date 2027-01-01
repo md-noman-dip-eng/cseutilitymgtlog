@@ -18,7 +18,7 @@ import {
   toggleStaffInvite,
   updateUserRoleOrStatus,
 } from '../lib/sumsService';
-import { getFriendlyFirestoreError } from '../lib/firebase';
+import { getFriendlyDbError } from '../lib/supabase';
 import { useToast } from './ToastProvider';
 
 interface SumsSettingsProps {
@@ -65,7 +65,7 @@ export function SumsSettings({
       await onRefresh();
       notify('success', bn ? 'ইনভাইট তৈরি হয়েছে' : 'Invite created', `${invEmail} → ${invRole}`);
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     } finally {
       setBusy(null);
@@ -79,7 +79,7 @@ export function SumsSettings({
         <p className="text-sm opacity-80">
           {bn
             ? `আপনার অ্যাকাউন্ট (${user.email}) "${user.role}" রোলে যুক্ত আছে। ইউজার পারমিশন ও ইনভাইট শুধুমাত্র Admin পরিবর্তন করতে পারেন।`
-            : `Signed in as ${user.email} (${user.role}). Firebase permissions and staff invites are managed by your Admin.`}
+            : `Signed in as ${user.email} (${user.role}). Supabase permissions and staff invites are managed by your Admin.`}
         </p>
       </section>
     );
@@ -169,7 +169,7 @@ export function SumsSettings({
                       await onRefresh();
                       notify('success', bn ? 'অনুমোদন দেওয়া হয়েছে' : 'Approved');
                     } catch (err) {
-                      const fr = getFriendlyFirestoreError(err);
+                      const fr = getFriendlyDbError(err, bn);
                       notify('error', fr.title, fr.description);
                     } finally {
                       setBusy(null);

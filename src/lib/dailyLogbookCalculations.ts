@@ -1,5 +1,3 @@
-import type { Timestamp } from 'firebase/firestore';
-
 export type DailyGenId = 'gen-50' | 'gen-300' | 'gen-400';
 
 export interface DailyGeneratorPreset {
@@ -88,10 +86,10 @@ export interface DailyGeneratorLogInput {
 
 export interface DailyGeneratorLog extends DailyGeneratorLogInput {
   id: string;
-  created_by?: string;
-  updated_by?: string;
-  created_at?: Timestamp | null;
-  updated_at?: Timestamp | null;
+  created_by?: string | null;
+  updated_by?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface GeneratorMaintenanceLogInput {
@@ -108,10 +106,10 @@ export interface GeneratorMaintenanceLogInput {
 
 export interface GeneratorMaintenanceLog extends GeneratorMaintenanceLogInput {
   id: string;
-  created_by?: string;
-  updated_by?: string;
-  created_at?: Timestamp | null;
-  updated_at?: Timestamp | null;
+  created_by?: string | null;
+  updated_by?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface HourMeterHistory {
@@ -123,9 +121,9 @@ export interface HourMeterHistory {
   old_reading: number | null;
   new_reading: number | null;
   reason: string | null;
-  actor_uid: string;
+  actor_uid: string | null;
   actor_name: string | null;
-  created_at?: Timestamp | null;
+  created_at?: string | null;
 }
 
 export interface MonthlyCalendarRow {

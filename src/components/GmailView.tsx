@@ -136,11 +136,19 @@ export function GmailView({ bn }: { bn: boolean }) {
       setNeedsAuth(false);
       notify('success', bn ? 'Gmail সংযুক্ত হয়েছে' : 'Gmail connected', res.email);
     } catch (error) {
+      if (error instanceof GmailAuthError && error.status === 302) {
+        setAuthNotice(
+          bn
+            ? 'Google অনুমোদনের জন্য রিডাইরেক্ট করা হচ্ছে...'
+            : 'Redirecting to Google to authorize Gmail access...'
+        );
+        return;
+      }
       const msg = error instanceof Error ? error.message : 'Sign-in cancelled or blocked.';
       setAuthNotice(
         bn
-          ? 'Google সাইন ইন বাতিল বা ব্লক হয়েছে। পপ-আপ অনুমতি দিয়ে আবার চেষ্টা করুন।'
-          : `Sign-in failed: ${msg}. Please allow pop-ups and try again.`
+          ? 'Google সাইন ইন সম্পন্ন করা যায়নি। Supabase Google OAuth সেটিংস যাচাই করে আবার চেষ্টা করুন।'
+          : `Sign-in failed: ${msg}. Verify Google OAuth settings in Supabase Dashboard and try again.`
       );
     } finally {
       setIsSigningIn(false);

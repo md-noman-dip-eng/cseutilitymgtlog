@@ -1,5 +1,3 @@
-import type { Timestamp } from 'firebase/firestore';
-
 export interface EnergyMeterReadingInput {
   reading_date: string; // YYYY-MM-DD
   reading_time: string | null; // HH:mm
@@ -18,10 +16,10 @@ export interface EnergyMeterReadingInput {
 
 export interface EnergyMeterReading extends EnergyMeterReadingInput {
   id: string;
-  created_by?: string;
-  updated_by?: string;
-  created_at?: Timestamp | null;
-  updated_at?: Timestamp | null;
+  created_by?: string | null;
+  updated_by?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface ElectricityTariffInput {
@@ -42,10 +40,10 @@ export interface ElectricityTariffInput {
 
 export interface ElectricityTariff extends ElectricityTariffInput {
   id: string;
-  created_by?: string;
-  updated_by?: string;
-  created_at?: Timestamp | null;
-  updated_at?: Timestamp | null;
+  created_by?: string | null;
+  updated_by?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface EnergyMeterSettings {
@@ -59,8 +57,8 @@ export interface EnergyMeterSettings {
   load_high_pct: number | null;
   no_load_loss_kw: number | null;
   full_load_loss_kw: number | null;
-  updated_by?: string;
-  updated_at?: Timestamp | null;
+  updated_by?: string | null;
+  updated_at?: string | null;
 }
 
 export const DEFAULT_ENERGY_SETTINGS: EnergyMeterSettings = {
@@ -84,9 +82,9 @@ export interface EnergyAuditLog {
   old_total_kwh: number | null;
   new_total_kwh: number | null;
   reason: string | null;
-  actor_uid: string;
+  actor_uid: string | null;
   actor_name: string | null;
-  created_at?: Timestamp | null;
+  created_at?: string | null;
 }
 
 export interface ComputedReadingRow {

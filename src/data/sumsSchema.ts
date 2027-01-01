@@ -1,5 +1,3 @@
-import type { Timestamp } from 'firebase/firestore';
-
 export type UserRole = 'admin' | 'operator' | 'viewer';
 export type UserStatus = 'active' | 'suspended';
 export type RequestStatus = 'pending' | 'approved' | 'rejected';
@@ -59,8 +57,8 @@ export interface UserProfile {
   status: UserStatus;
   department: string;
   inviteId: string;
-  createdAt: Timestamp | null;
-  updatedAt: Timestamp | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 }
 
 export interface StaffInvite {
@@ -72,9 +70,9 @@ export interface StaffInvite {
   active: boolean;
   claimed: boolean;
   claimedBy: string;
-  createdBy: string;
-  createdAt: Timestamp | null;
-  updatedAt: Timestamp | null;
+  createdBy: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 }
 
 export interface AccessRequest {
@@ -85,27 +83,27 @@ export interface AccessRequest {
   department: string;
   reason: string;
   status: RequestStatus;
-  createdAt: Timestamp | null;
-  updatedAt: Timestamp | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 }
 
 export interface AuditLog {
   id: string;
-  actorUid: string;
+  actorUid: string | null;
   actorName: string;
   actorRole: UserRole;
   action: string;
   targetType: string;
   targetId: string;
   summary: string;
-  createdAt: Timestamp | null;
+  createdAt: string | null;
 }
 
 export type SumsRecord = {
   id: string;
-  created_by?: string;
-  created_at?: Timestamp | null;
-  updated_at?: Timestamp | null;
+  created_by?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
   [key: string]: unknown;
 };
 

@@ -9,7 +9,7 @@ import {
   type UserProfile,
 } from '../data/sumsSchema';
 import { deleteModuleRecord, saveModuleRecord } from '../lib/sumsService';
-import { getFriendlyFirestoreError } from '../lib/firebase';
+import { getFriendlyDbError } from '../lib/supabase';
 import { useToast } from './ToastProvider';
 
 interface SumsModuleViewProps {
@@ -106,7 +106,7 @@ export function SumsModuleView({
         editingId ? (bn ? 'রেকর্ড আপডেট হয়েছে' : 'Record updated') : bn ? 'রেকর্ড সংরক্ষিত হয়েছে' : 'Record saved'
       );
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     } finally {
       setSaving(false);
@@ -126,7 +126,7 @@ export function SumsModuleView({
       await onRefresh();
       notify('success', bn ? 'রেকর্ড মুছে ফেলা হয়েছে' : 'Record deleted');
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     }
   };

@@ -1,22 +1,12 @@
-import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup } from 'firebase/auth';
-import { auth } from './firebase';
+import { assertSupabaseConfigured, getAppRedirectUrl, supabase } from './supabase';
 
-/** Exact Gmail scopes configured via OAuth setup for august-actor-h61wv */
+/** Gmail scopes required when requesting Google OAuth provider access through Supabase */
 export const GMAIL_SCOPES = [
-  'https://mail.google.com/',
-  'https://www.googleapis.com/auth/gmail.addons.current.action.compose',
-  'https://www.googleapis.com/auth/gmail.addons.current.message.action',
-  'https://www.googleapis.com/auth/gmail.addons.current.message.metadata',
-  'https://www.googleapis.com/auth/gmail.addons.current.message.readonly',
-  'https://www.googleapis.com/auth/gmail.compose',
-  'https://www.googleapis.com/auth/gmail.insert',
-  'https://www.googleapis.com/auth/gmail.labels',
-  'https://www.googleapis.com/auth/gmail.metadata',
-  'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/gmail.send',
-  'https://www.googleapis.com/auth/gmail.settings.basic',
-  'https://www.googleapis.com/auth/gmail.settings.sharing',
+  'https://www.googleapis.com/auth/gmail.compose',
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.labels',
 ] as const;
 
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -24,7 +14,6 @@ const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 // STRICTLY in-memory token cache (never stored in localStorage/sessionStorage)
 let cachedGmailAccessToken: string | null = null;
 let cachedGmailEmail: string | null = null;
-let isConnectingGmail = false;
 
 export class GmailAuthError extends Error {
   status: number;
@@ -36,13 +25,18 @@ export class GmailAuthError extends Error {
 }
 
 export function initGmailAuthListener(onCleared?: () => void): () => void {
-  return onAuthStateChanged(auth, (user) => {
-    if (!user && !isConnectingGmail) {
+  const { data } = supabase.auth.onAuthStateChange((event, session) => {
+    if (session?.provider_token) {
+      cachedGmailAccessToken = session.provider_token;
+      cachedGmailEmail = session.user?.email || '';
+    }
+    if (event === 'SIGNED_OUT' || !session) {
       cachedGmailAccessToken = null;
       cachedGmailEmail = null;
       onCleared?.();
     }
   });
+  return () => data.subscription.unsubscribe();
 }
 
 export function getCachedGmailToken(): string | null {
@@ -58,27 +52,36 @@ export function clearGmailToken(): void {
   cachedGmailEmail = null;
 }
 
-/** Opens Google popup requesting the configured Gmail scopes and caches token in memory only. */
+/**
+ * Initiates Supabase Google OAuth with Gmail scopes and GitHub Pages-compatible redirect URL.
+ * If the current session already holds a provider token in memory, returns it immediately.
+ */
 export async function connectGmailWithGoogle(): Promise<{ accessToken: string; email: string }> {
-  const provider = new GoogleAuthProvider();
-  for (const scope of GMAIL_SCOPES) {
-    provider.addScope(scope);
-  }
-  provider.setCustomParameters({ prompt: 'consent select_account' });
+  assertSupabaseConfigured();
 
-  isConnectingGmail = true;
-  try {
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new GmailAuthError('Could not retrieve a Gmail access token from Google Sign-In.', 401);
-    }
-    cachedGmailAccessToken = credential.accessToken;
-    cachedGmailEmail = result.user.email || '';
-    return { accessToken: credential.accessToken, email: cachedGmailEmail };
-  } finally {
-    isConnectingGmail = false;
+  const { data: sessionData } = await supabase.auth.getSession();
+  const currentProviderToken = sessionData.session?.provider_token || cachedGmailAccessToken;
+  if (currentProviderToken) {
+    cachedGmailAccessToken = currentProviderToken;
+    cachedGmailEmail = sessionData.session?.user?.email || cachedGmailEmail || '';
+    return { accessToken: currentProviderToken, email: cachedGmailEmail };
   }
+
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      scopes: GMAIL_SCOPES.join(' '),
+      redirectTo: getAppRedirectUrl(),
+      queryParams: {
+        prompt: 'consent select_account',
+        access_type: 'offline',
+      },
+    },
+  });
+  if (error) {
+    throw new GmailAuthError(error.message || 'Could not start Google OAuth for Gmail.', 401);
+  }
+  throw new GmailAuthError('Redirecting to Google to authorize Gmail access...', 302);
 }
 
 async function gmailFetch<T>(path: string, init?: RequestInit): Promise<T> {

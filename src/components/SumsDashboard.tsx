@@ -193,7 +193,7 @@ export function SumsDashboard({ bn, data, loading, onNavigate }: SumsDashboardPr
       {/* Full Uncropped CSE Theme Banner */}
       <div className="rounded-2xl overflow-hidden border border-[#00994d]/30 bg-[#05402e] shadow-sm">
         <img
-          src="/assets/aistudio/file_00000000d06491f58fa8db6db83a1d64_d4e1238e.png"
+          src={`${import.meta.env.BASE_URL}assets/aistudio/file_00000000d06491f58fa8db6db83a1d64_d4e1238e.png`}
           alt="Chittagong Stock Exchange"
           className="w-full h-auto block object-contain"
         />

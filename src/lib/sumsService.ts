@@ -1,21 +1,4 @@
 import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-  type Timestamp,
-} from 'firebase/firestore';
-import {
-  BOOTSTRAP_ADMIN_EMAIL,
   SUMS_FIELDS,
   dhakaToday,
   numOrNull,
@@ -28,7 +11,13 @@ import {
   type UserRole,
   type UserStatus,
 } from '../data/sumsSchema';
-import { db, generateSafeId, handleFirestoreError, OperationType } from './firebase';
+import {
+  assertSupabaseConfigured,
+  generateSafeId,
+  handleDbError,
+  OperationType,
+  supabase,
+} from './supabase';
 import {
   DEFAULT_THRESHOLDS,
   makeReportDocId,
@@ -63,6 +52,38 @@ function cleanStr(val: unknown, maxLen: number): string | null {
   return s.slice(0, maxLen);
 }
 
+/** Normalize PostgreSQL NUMERIC strings to JS numbers cleanly. */
+function normalizeRowNumbers<T extends object>(row: T, numericKeys: readonly string[]): T {
+  const copy: Record<string, unknown> = { ...(row as Record<string, unknown>) };
+  for (const k of numericKeys) {
+    if (copy[k] !== null && copy[k] !== undefined && copy[k] !== '') {
+      const n = Number(copy[k]);
+      copy[k] = Number.isFinite(n) ? n : null;
+    }
+  }
+  return copy as T;
+}
+
+const GENERATOR_NUMERIC_KEYS = ['capacity_kva', 'rated_pf', 'tank_capacity', 'service_hours'] as const;
+const MONTHLY_REPORT_NUMERIC_KEYS = [
+  'capacity_kva', 'rated_pf', 'report_year', 'report_month',
+  'opening_fuel', 'fuel_purchased', 'transfer_in', 'transfer_out', 'closing_fuel', 'diesel_price',
+  'hour_opening', 'hour_closing', 'manual_hours', 'manual_minutes', 'total_starts', 'testing_hours',
+  'kwh_opening', 'kwh_closing', 'kwh_multiplier', 'manual_kwh', 'actual_avg_pf',
+] as const;
+const THRESHOLD_NUMERIC_KEYS = ['max_lph', 'min_lph', 'max_sfc', 'min_kwh_per_l', 'max_load_pct', 'warning_ratio'] as const;
+const DAILY_LOG_NUMERIC_KEYS = [
+  'capacity_kva', 'prev_hour_reading', 'curr_hour_reading', 'daily_running_hours', 'cumulative_hours',
+  'fuel_refill_liters', 'diesel_received_liters', 'fuel_opening_stock', 'fuel_closing_stock',
+  'prev_kwh', 'curr_kwh',
+] as const;
+const MAINT_NUMERIC_KEYS = ['interval_hours', 'last_service_hours', 'cost'] as const;
+const HMH_NUMERIC_KEYS = ['old_reading', 'new_reading'] as const;
+const ENERGY_READING_NUMERIC_KEYS = ['total_kwh', 'peak_kwh', 'off_peak_kwh', 'kvah', 'kvarh', 'power_factor', 'load_kw'] as const;
+const TARIFF_NUMERIC_KEYS = ['peak_rate', 'off_peak_rate', 'flat_rate', 'demand_charge', 'fixed_charge', 'meter_rent', 'pf_penalty_rate', 'vat_percent', 'other_charges'] as const;
+const ENERGY_SETTINGS_NUMERIC_KEYS = ['transformer_capacity_kva', 'tolerance_kwh', 'target_pf', 'load_normal_pct', 'load_high_pct', 'no_load_loss_kw', 'full_load_loss_kw'] as const;
+const ENERGY_AUDIT_NUMERIC_KEYS = ['old_total_kwh', 'new_total_kwh'] as const;
+
 export async function logAudit(
   actor: Pick<UserProfile, 'uid' | 'displayName' | 'role'>,
   action: string,
@@ -72,7 +93,8 @@ export async function logAudit(
 ): Promise<void> {
   const id = generateSafeId('aud');
   try {
-    await setDoc(doc(db, 'audit_logs', id), {
+    const { error } = await supabase.from('audit_logs').insert({
+      id,
       actorUid: actor.uid,
       actorName: (actor.displayName || 'Staff').slice(0, 80),
       actorRole: actor.role,
@@ -80,8 +102,8 @@ export async function logAudit(
       targetType: targetType.slice(0, 40),
       targetId: targetId.slice(0, 128),
       summary: summary.slice(0, 300),
-      createdAt: serverTimestamp(),
     });
+    if (error) console.warn('Audit log write skipped:', error.message);
   } catch (error) {
     console.warn('Audit log write skipped:', error);
   }
@@ -92,106 +114,21 @@ export async function ensureOrClaimUserProfile(authUser: {
   email: string;
   displayName: string | null;
 }): Promise<{ profile: UserProfile | null; pendingRequest: AccessRequest | null }> {
-  const lowerEmail = authUser.email.trim().toLowerCase();
-  const userRef = doc(db, 'users', authUser.uid);
-
-  let existingSnap;
-  try {
-    existingSnap = await getDoc(userRef);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `users/${authUser.uid}`);
-  }
-
-  if (existingSnap.exists()) {
-    return { profile: existingSnap.data() as UserProfile, pendingRequest: null };
-  }
-
-  const rawName =
-    authUser.displayName && authUser.displayName.trim().length >= 2
-      ? authUser.displayName.trim()
-      : lowerEmail.split('@')[0].replace(/[._-]+/g, ' ');
-  const safeName = rawName.length >= 2 ? rawName.slice(0, 80) : 'CSE Staff';
-
-  if (lowerEmail === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()) {
-    try {
-      await setDoc(userRef, {
-        uid: authUser.uid,
-        email: lowerEmail,
-        displayName: safeName,
-        role: 'admin' as UserRole,
-        status: 'active' as UserStatus,
-        department: 'Substation Administration',
-        inviteId: 'bootstrap-admin',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `users/${authUser.uid}`);
-    }
-    const createdSnap = await getDoc(userRef);
-    const created = createdSnap.data() as UserProfile;
-    await logAudit(created, 'BOOTSTRAP_ADMIN', 'users', authUser.uid, `Initialized Admin (${lowerEmail})`);
-    return { profile: created, pendingRequest: null };
-  }
-
-  let inviteSnap;
-  try {
-    const inviteQ = query(collection(db, 'invites'), where('email', '==', lowerEmail), limit(10));
-    inviteSnap = await getDocs(inviteQ);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'invites');
-  }
-
-  const match = inviteSnap.docs.find((d) => {
-    const v = d.data();
-    return v.active === true && v.claimed === false;
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.rpc('ensure_or_claim_user_profile', {
+    p_display_name: authUser.displayName ?? null,
   });
-
-  if (match) {
-    const inv = match.data();
-    try {
-      const batch = writeBatch(db);
-      batch.set(userRef, {
-        uid: authUser.uid,
-        email: lowerEmail,
-        displayName: String(inv.displayName || safeName).slice(0, 80),
-        role: inv.role as UserRole,
-        status: 'active' as UserStatus,
-        department: String(inv.department || 'Operations').slice(0, 60),
-        inviteId: match.id,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      batch.update(doc(db, 'invites', match.id), {
-        claimed: true,
-        claimedBy: authUser.uid,
-        active: false,
-        updatedAt: serverTimestamp(),
-      });
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `users/${authUser.uid}`);
-    }
-    const claimedSnap = await getDoc(userRef);
-    const claimed = claimedSnap.data() as UserProfile;
-    await logAudit(claimed, 'INVITE_CLAIMED', 'invites', match.id, `Claimed ${claimed.role} invite`);
-    return { profile: claimed, pendingRequest: null };
+  if (error) {
+    handleDbError(error, OperationType.WRITE, 'rpc/ensure_or_claim_user_profile');
   }
-
-  let reqSnap;
-  try {
-    reqSnap = await getDoc(doc(db, 'access_requests', authUser.uid));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `access_requests/${authUser.uid}`);
-  }
-
-  if (reqSnap.exists()) {
-    return {
-      profile: null,
-      pendingRequest: { id: reqSnap.id, ...(reqSnap.data() as Omit<AccessRequest, 'id'>) },
-    };
-  }
-  return { profile: null, pendingRequest: null };
+  const payload = (data ?? {}) as {
+    profile?: UserProfile | null;
+    pendingRequest?: AccessRequest | null;
+  };
+  return {
+    profile: payload.profile ?? null,
+    pendingRequest: payload.pendingRequest ?? null,
+  };
 }
 
 export async function submitAccessRequest(params: {
@@ -201,32 +138,35 @@ export async function submitAccessRequest(params: {
   department: string;
   reason: string;
 }): Promise<AccessRequest> {
-  try {
-    await setDoc(doc(db, 'access_requests', params.uid), {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('access_requests')
+    .insert({
+      id: params.uid,
       uid: params.uid,
       email: params.email.trim().toLowerCase(),
       displayName: params.displayName.trim().slice(0, 80),
       department: params.department.trim().slice(0, 60) || 'Operations',
       reason: params.reason.trim().slice(0, 300) || 'CSE Utility Log Management access request',
       status: 'pending',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `access_requests/${params.uid}`);
+    })
+    .select()
+    .single();
+  if (error) {
+    handleDbError(error, OperationType.CREATE, `access_requests/${params.uid}`);
   }
-  const snap = await getDoc(doc(db, 'access_requests', params.uid));
-  return { id: snap.id, ...(snap.data() as Omit<AccessRequest, 'id'>) };
+  return data as AccessRequest;
 }
 
 export async function fetchCollectionRows(colName: SumsCollection): Promise<SumsRecord[]> {
-  try {
-    const q = query(collection(db, colName), limit(500));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, colName);
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.from(colName).select('*').limit(500);
+  if (error) {
+    handleDbError(error, OperationType.LIST, colName);
   }
+  return (data ?? []).map((row) =>
+    normalizeRowNumbers(row as SumsRecord, GENERATOR_NUMERIC_KEYS)
+  );
 }
 
 export async function saveModuleRecord(
@@ -235,6 +175,7 @@ export async function saveModuleRecord(
   rawValues: Record<string, unknown>,
   existingId?: string
 ): Promise<string> {
+  assertSupabaseConfigured();
   const id = existingId || generateSafeId(colName.slice(0, 3));
   const payload: Record<string, unknown> = {};
 
@@ -253,24 +194,18 @@ export async function saveModuleRecord(
     }
   }
 
-  try {
-    if (existingId) {
-      await updateDoc(doc(db, colName, id), {
-        ...payload,
-        updated_at: serverTimestamp(),
-      });
-      await logAudit(actor, `UPDATE_${colName.toUpperCase()}`, colName, id, `Updated ${colName} record`);
-    } else {
-      await setDoc(doc(db, colName, id), {
-        ...payload,
-        created_by: actor.uid,
-        created_at: serverTimestamp(),
-        updated_at: serverTimestamp(),
-      });
-      await logAudit(actor, `CREATE_${colName.toUpperCase()}`, colName, id, `Created ${colName} record`);
-    }
-  } catch (error) {
-    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `${colName}/${id}`);
+  if (existingId) {
+    const { error } = await supabase.from(colName).update(payload).eq('id', id);
+    if (error) handleDbError(error, OperationType.UPDATE, `${colName}/${id}`);
+    await logAudit(actor, `UPDATE_${colName.toUpperCase()}`, colName, id, `Updated ${colName} record`);
+  } else {
+    const { error } = await supabase.from(colName).insert({
+      id,
+      ...payload,
+      created_by: actor.uid,
+    });
+    if (error) handleDbError(error, OperationType.CREATE, `${colName}/${id}`);
+    await logAudit(actor, `CREATE_${colName.toUpperCase()}`, colName, id, `Created ${colName} record`);
   }
   return id;
 }
@@ -280,96 +215,85 @@ export async function deleteModuleRecord(
   colName: SumsCollection,
   id: string
 ): Promise<void> {
-  try {
-    await deleteDoc(doc(db, colName, id));
-    await logAudit(actor, `DELETE_${colName.toUpperCase()}`, colName, id, `Deleted ${colName} record`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `${colName}/${id}`);
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase.from(colName).delete().eq('id', id);
+  if (error) handleDbError(error, OperationType.DELETE, `${colName}/${id}`);
+  await logAudit(actor, `DELETE_${colName.toUpperCase()}`, colName, id, `Deleted ${colName} record`);
 }
 
-// Admin Access Control queries
+// ─────────────────────────────────────────────
+// Admin Access Control Queries
+// ─────────────────────────────────────────────
 export async function fetchUsers(): Promise<UserProfile[]> {
-  try {
-    const snap = await getDocs(query(collection(db, 'users'), limit(100)));
-    return snap.docs.map((d) => d.data() as UserProfile);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'users');
-  }
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.from('users').select('*').limit(100);
+  if (error) handleDbError(error, OperationType.LIST, 'users');
+  return (data ?? []) as UserProfile[];
 }
 
 export async function fetchInvites(): Promise<StaffInvite[]> {
-  try {
-    const snap = await getDocs(query(collection(db, 'invites'), limit(100)));
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StaffInvite, 'id'>) }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'invites');
-  }
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.from('invites').select('*').limit(100);
+  if (error) handleDbError(error, OperationType.LIST, 'invites');
+  return (data ?? []) as StaffInvite[];
 }
 
 export async function fetchAccessRequests(): Promise<AccessRequest[]> {
-  try {
-    const snap = await getDocs(query(collection(db, 'access_requests'), limit(100)));
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AccessRequest, 'id'>) }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'access_requests');
-  }
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.from('access_requests').select('*').limit(100);
+  if (error) handleDbError(error, OperationType.LIST, 'access_requests');
+  return (data ?? []) as AccessRequest[];
 }
 
 export async function fetchAuditLogs(): Promise<AuditLog[]> {
-  try {
-    const snap = await getDocs(query(collection(db, 'audit_logs'), orderBy('createdAt', 'desc'), limit(100)));
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLog, 'id'>) }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'audit_logs');
-  }
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('audit_logs')
+    .select('*')
+    .order('createdAt', { ascending: false })
+    .limit(100);
+  if (error) handleDbError(error, OperationType.LIST, 'audit_logs');
+  return (data ?? []) as AuditLog[];
 }
 
 export async function createStaffInvite(
   admin: UserProfile,
   input: { email: string; displayName: string; department: string; role: UserRole }
 ): Promise<string> {
+  assertSupabaseConfigured();
   const email = input.email.trim().toLowerCase();
   const id = generateSafeId('inv');
-  try {
-    await setDoc(doc(db, 'invites', id), {
-      email,
-      displayName: input.displayName.trim().slice(0, 80),
-      department: input.department.trim().slice(0, 60) || 'Operations',
-      role: input.role,
-      active: true,
-      claimed: false,
-      claimedBy: '',
-      createdBy: admin.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    await logAudit(admin, 'CREATE_INVITE', 'invites', id, `Invited ${email} as ${input.role}`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `invites/${id}`);
-  }
+  const { error } = await supabase.from('invites').insert({
+    id,
+    email,
+    displayName: input.displayName.trim().slice(0, 80),
+    department: input.department.trim().slice(0, 60) || 'Operations',
+    role: input.role,
+    active: true,
+    claimed: false,
+    claimedBy: '',
+    createdBy: admin.uid,
+  });
+  if (error) handleDbError(error, OperationType.CREATE, `invites/${id}`);
+  await logAudit(admin, 'CREATE_INVITE', 'invites', id, `Invited ${email} as ${input.role}`);
   return id;
 }
 
 export async function toggleStaffInvite(admin: UserProfile, inv: StaffInvite): Promise<void> {
-  try {
-    await updateDoc(doc(db, 'invites', inv.id), {
-      active: !inv.active,
-      updatedAt: serverTimestamp(),
-    });
-    await logAudit(admin, 'UPDATE_INVITE', 'invites', inv.id, `${inv.active ? 'Paused' : 'Enabled'} invite ${inv.email}`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `invites/${inv.id}`);
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase
+    .from('invites')
+    .update({ active: !inv.active })
+    .eq('id', inv.id);
+  if (error) handleDbError(error, OperationType.UPDATE, `invites/${inv.id}`);
+  await logAudit(admin, 'UPDATE_INVITE', 'invites', inv.id, `${inv.active ? 'Paused' : 'Enabled'} invite ${inv.email}`);
 }
 
 export async function deleteStaffInvite(admin: UserProfile, inv: StaffInvite): Promise<void> {
-  try {
-    await deleteDoc(doc(db, 'invites', inv.id));
-    await logAudit(admin, 'DELETE_INVITE', 'invites', inv.id, `Removed invite ${inv.email}`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `invites/${inv.id}`);
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase.from('invites').delete().eq('id', inv.id);
+  if (error) handleDbError(error, OperationType.DELETE, `invites/${inv.id}`);
+  await logAudit(admin, 'DELETE_INVITE', 'invites', inv.id, `Removed invite ${inv.email}`);
 }
 
 export async function updateUserRoleOrStatus(
@@ -378,97 +302,68 @@ export async function updateUserRoleOrStatus(
   role: UserRole,
   status: UserStatus
 ): Promise<void> {
-  try {
-    await updateDoc(doc(db, 'users', target.uid), {
-      role,
-      status,
-      updatedAt: serverTimestamp(),
-    });
-    await logAudit(admin, 'UPDATE_USER_ROLE', 'users', target.uid, `Set ${target.email} → ${role} (${status})`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `users/${target.uid}`);
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase
+    .from('users')
+    .update({ role, status })
+    .eq('uid', target.uid);
+  if (error) handleDbError(error, OperationType.UPDATE, `users/${target.uid}`);
+  await logAudit(admin, 'UPDATE_USER_ROLE', 'users', target.uid, `Set ${target.email} → ${role} (${status})`);
 }
 
 export async function deleteUserProfile(admin: UserProfile, target: UserProfile): Promise<void> {
-  try {
-    await deleteDoc(doc(db, 'users', target.uid));
-    await logAudit(admin, 'DELETE_USER', 'users', target.uid, `Removed user ${target.email}`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `users/${target.uid}`);
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase.from('users').delete().eq('uid', target.uid);
+  if (error) handleDbError(error, OperationType.DELETE, `users/${target.uid}`);
+  await logAudit(admin, 'DELETE_USER', 'users', target.uid, `Removed user ${target.email}`);
 }
 
 export async function approveAccessRequest(
-  admin: UserProfile,
+  _admin: UserProfile,
   req: AccessRequest,
   role: UserRole
 ): Promise<void> {
-  const inviteId = generateSafeId('inv');
-  try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'access_requests', req.id), {
-      status: 'approved',
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'invites', inviteId), {
-      email: req.email.toLowerCase(),
-      displayName: req.displayName.slice(0, 80),
-      department: req.department.slice(0, 60) || 'Operations',
-      role,
-      active: true,
-      claimed: false,
-      claimedBy: '',
-      createdBy: admin.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
-    await logAudit(admin, 'APPROVE_REQUEST', 'access_requests', req.id, `Approved ${req.email} as ${role}`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `access_requests/${req.id}`);
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase.rpc('approve_access_request', {
+    p_request_id: req.id,
+    p_role: role,
+  });
+  if (error) handleDbError(error, OperationType.WRITE, `access_requests/${req.id}`);
 }
 
 export async function rejectAccessRequest(admin: UserProfile, req: AccessRequest): Promise<void> {
-  try {
-    await updateDoc(doc(db, 'access_requests', req.id), {
-      status: 'rejected',
-      updatedAt: serverTimestamp(),
-    });
-    await logAudit(admin, 'REJECT_REQUEST', 'access_requests', req.id, `Rejected ${req.email}`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `access_requests/${req.id}`);
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase
+    .from('access_requests')
+    .update({ status: 'rejected' })
+    .eq('id', req.id);
+  if (error) handleDbError(error, OperationType.UPDATE, `access_requests/${req.id}`);
+  await logAudit(admin, 'REJECT_REQUEST', 'access_requests', req.id, `Rejected ${req.email}`);
 }
 
-// Explicit one-time sample data button for Admin (never runs automatically!)
 export async function seedSampleSumsData(admin: UserProfile): Promise<void> {
-  const d = dhakaToday();
-  try {
-    const batch1 = writeBatch(db);
-    batch1.set(doc(db, 'generators', 'gen-main-01'), {
-      name: 'Main DG-315 kVA',
-      capacity_kva: 315,
-      rated_pf: 0.8,
-      tank_capacity: 1500,
-      meter_available: true,
-      service_hours: 250,
-      created_by: admin.uid,
-      created_at: serverTimestamp(),
-      updated_at: serverTimestamp(),
-    });
-    await batch1.commit();
-    await logAudit(admin, 'SEED_SAMPLE_DATA', 'generators', 'gen-main-01', 'Loaded starter generator record');
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'generators');
-  }
+  assertSupabaseConfigured();
+  void dhakaToday();
+  const { error } = await supabase.from('generators').upsert({
+    id: 'gen-main-01',
+    name: 'Main DG-315 kVA',
+    capacity_kva: 315,
+    rated_pf: 0.8,
+    tank_capacity: 1500,
+    meter_available: true,
+    service_hours: 250,
+    created_by: admin.uid,
+  });
+  if (error) handleDbError(error, OperationType.WRITE, 'generators');
+  await logAudit(admin, 'SEED_SAMPLE_DATA', 'generators', 'gen-main-01', 'Loaded starter generator record');
 }
 
-export function formatTimestamp(ts: Timestamp | null | undefined): string {
-  if (!ts || typeof ts.toDate !== 'function') return 'Just now';
+export function formatTimestamp(ts: string | null | undefined): string {
+  if (!ts) return 'Just now';
   try {
-    return ts.toDate().toLocaleString(undefined, {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleString(undefined, {
       year: 'numeric',
       month: 'short',
       day: '2-digit',
@@ -481,18 +376,20 @@ export function formatTimestamp(ts: Timestamp | null | undefined): string {
 }
 
 // ─────────────────────────────────────────────
-// Monthly Generator Fuel Management (Firestore)
+// Monthly Generator Fuel Management (Supabase PostgreSQL)
 // ─────────────────────────────────────────────
 export async function fetchMonthlyGeneratorReports(): Promise<MonthlyGeneratorReport[]> {
-  try {
-    const q = query(collection(db, 'monthly_generator_reports'), limit(500));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => ({ id: d.id, ...(d.data() as Omit<MonthlyGeneratorReport, 'id'>) }))
-      .sort((a, b) => (b.report_year - a.report_year) || (b.report_month - a.report_month) || a.generator_id.localeCompare(b.generator_id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'monthly_generator_reports');
-  }
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('monthly_generator_reports')
+    .select('*')
+    .order('report_year', { ascending: false })
+    .order('report_month', { ascending: false })
+    .limit(500);
+  if (error) handleDbError(error, OperationType.LIST, 'monthly_generator_reports');
+  return (data ?? [])
+    .map((r) => normalizeRowNumbers(r as MonthlyGeneratorReport, MONTHLY_REPORT_NUMERIC_KEYS))
+    .sort((a, b) => (b.report_year - a.report_year) || (b.report_month - a.report_month) || a.generator_id.localeCompare(b.generator_id));
 }
 
 export async function saveMonthlyGeneratorReport(
@@ -500,18 +397,18 @@ export async function saveMonthlyGeneratorReport(
   input: MonthlyGeneratorReportInput,
   options?: { allowOverwrite?: boolean }
 ): Promise<{ id: string; overwritten: boolean }> {
+  assertSupabaseConfigured();
   const monthStr = String(input.report_month).padStart(2, '0');
   const id = makeReportDocId(input.generator_id, input.report_year, input.report_month);
-  const docRef = doc(db, 'monthly_generator_reports', id);
 
-  let exists = false;
-  try {
-    const snap = await getDoc(docRef);
-    exists = snap.exists();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `monthly_generator_reports/${id}`);
-  }
+  const { data: existing, error: lookupError } = await supabase
+    .from('monthly_generator_reports')
+    .select('id')
+    .eq('id', id)
+    .maybeSingle();
+  if (lookupError) handleDbError(lookupError, OperationType.GET, `monthly_generator_reports/${id}`);
 
+  const exists = Boolean(existing);
   if (exists && !options?.allowOverwrite) {
     throw new Error(`DUPLICATE_REPORT:${id}`);
   }
@@ -552,63 +449,44 @@ export async function saveMonthlyGeneratorReport(
     meter_reset: Boolean(input.meter_reset),
     remarks: cleanStr(input.remarks, 600),
     updated_by: actor.uid,
-    updated_at: serverTimestamp(),
   };
 
-  try {
-    if (exists) {
-      await updateDoc(docRef, body);
-      await logAudit(
-        actor,
-        'UPDATE_MONTHLY_GEN_REPORT',
-        'monthly_generator_reports',
-        id,
-        `Updated ${input.generator_name} (${input.report_year}-${monthStr})`
-      );
-    } else {
-      await setDoc(docRef, {
-        generator_id: input.generator_id,
-        report_year: input.report_year,
-        report_month: input.report_month,
-        month_str: monthStr,
-        ...body,
-        created_by: actor.uid,
-        created_at: serverTimestamp(),
-      });
-      await logAudit(
-        actor,
-        'CREATE_MONTHLY_GEN_REPORT',
-        'monthly_generator_reports',
-        id,
-        `Created ${input.generator_name} (${input.report_year}-${monthStr})`
-      );
-    }
-  } catch (error) {
-    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, `monthly_generator_reports/${id}`);
+  if (exists) {
+    const { error } = await supabase.from('monthly_generator_reports').update(body).eq('id', id);
+    if (error) handleDbError(error, OperationType.UPDATE, `monthly_generator_reports/${id}`);
+    await logAudit(actor, 'UPDATE_MONTHLY_GEN_REPORT', 'monthly_generator_reports', id, `Updated ${input.generator_name} (${input.report_year}-${monthStr})`);
+  } else {
+    const { error } = await supabase.from('monthly_generator_reports').insert({
+      id,
+      generator_id: input.generator_id,
+      report_year: input.report_year,
+      report_month: input.report_month,
+      month_str: monthStr,
+      ...body,
+      created_by: actor.uid,
+    });
+    if (error) handleDbError(error, OperationType.CREATE, `monthly_generator_reports/${id}`);
+    await logAudit(actor, 'CREATE_MONTHLY_GEN_REPORT', 'monthly_generator_reports', id, `Created ${input.generator_name} (${input.report_year}-${monthStr})`);
   }
 
   return { id, overwritten: exists };
 }
 
 export async function deleteMonthlyGeneratorReport(actor: UserProfile, id: string): Promise<void> {
-  try {
-    await deleteDoc(doc(db, 'monthly_generator_reports', id));
-    await logAudit(actor, 'DELETE_MONTHLY_GEN_REPORT', 'monthly_generator_reports', id, `Deleted monthly generator report ${id}`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `monthly_generator_reports/${id}`);
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase.from('monthly_generator_reports').delete().eq('id', id);
+  if (error) handleDbError(error, OperationType.DELETE, `monthly_generator_reports/${id}`);
+  await logAudit(actor, 'DELETE_MONTHLY_GEN_REPORT', 'monthly_generator_reports', id, `Deleted monthly generator report ${id}`);
 }
 
 export async function fetchGeneratorThresholds(): Promise<Record<string, GeneratorThreshold>> {
+  assertSupabaseConfigured();
   const result: Record<string, GeneratorThreshold> = { ...DEFAULT_THRESHOLDS };
-  try {
-    const snap = await getDocs(query(collection(db, 'generator_thresholds'), limit(20)));
-    snap.docs.forEach((d) => {
-      const data = d.data() as GeneratorThreshold;
-      result[d.id] = data;
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'generator_thresholds');
+  const { data, error } = await supabase.from('generator_thresholds').select('*').limit(20);
+  if (error) handleDbError(error, OperationType.LIST, 'generator_thresholds');
+  for (const row of data ?? []) {
+    const normalized = normalizeRowNumbers(row as GeneratorThreshold, THRESHOLD_NUMERIC_KEYS);
+    result[normalized.generator_id] = normalized;
   }
   return result;
 }
@@ -617,14 +495,14 @@ export async function saveGeneratorThreshold(
   admin: UserProfile,
   threshold: Omit<GeneratorThreshold, 'created_by' | 'created_at' | 'updated_at'>
 ): Promise<void> {
+  assertSupabaseConfigured();
   const id = threshold.generator_id;
-  const docRef = doc(db, 'generator_thresholds', id);
-  let exists = false;
-  try {
-    exists = (await getDoc(docRef)).exists();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `generator_thresholds/${id}`);
-  }
+  const { data: existing, error: lookupError } = await supabase
+    .from('generator_thresholds')
+    .select('generator_id')
+    .eq('generator_id', id)
+    .maybeSingle();
+  if (lookupError) handleDbError(lookupError, OperationType.GET, `generator_thresholds/${id}`);
 
   const body = {
     max_lph: numOrNull(threshold.max_lph),
@@ -633,38 +511,36 @@ export async function saveGeneratorThreshold(
     min_kwh_per_l: numOrNull(threshold.min_kwh_per_l),
     max_load_pct: numOrNull(threshold.max_load_pct),
     warning_ratio: numOrNull(threshold.warning_ratio) ?? 0.85,
-    updated_at: serverTimestamp(),
   };
 
-  try {
-    if (exists) {
-      await updateDoc(docRef, body);
-    } else {
-      await setDoc(docRef, {
-        generator_id: id,
-        ...body,
-        created_by: admin.uid,
-        created_at: serverTimestamp(),
-      });
-    }
-    await logAudit(admin, 'UPDATE_GEN_THRESHOLD', 'generator_thresholds', id, `Updated alert limits for ${id}`);
-  } catch (error) {
-    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, `generator_thresholds/${id}`);
+  if (existing) {
+    const { error } = await supabase.from('generator_thresholds').update(body).eq('generator_id', id);
+    if (error) handleDbError(error, OperationType.UPDATE, `generator_thresholds/${id}`);
+  } else {
+    const { error } = await supabase.from('generator_thresholds').insert({
+      generator_id: id,
+      ...body,
+      created_by: admin.uid,
+    });
+    if (error) handleDbError(error, OperationType.CREATE, `generator_thresholds/${id}`);
   }
+  await logAudit(admin, 'UPDATE_GEN_THRESHOLD', 'generator_thresholds', id, `Updated alert limits for ${id}`);
 }
 
 // ─────────────────────────────────────────────
 // Daily Generator Logbook, Maintenance & Audit History
 // ─────────────────────────────────────────────
 export async function fetchDailyGeneratorLogs(): Promise<DailyGeneratorLog[]> {
-  try {
-    const snap = await getDocs(query(collection(db, 'generator_daily_logs'), limit(1000)));
-    return snap.docs
-      .map((d) => ({ id: d.id, ...(d.data() as Omit<DailyGeneratorLog, 'id'>) }))
-      .sort((a, b) => a.log_date.localeCompare(b.log_date) || a.generator_id.localeCompare(b.generator_id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'generator_daily_logs');
-  }
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('generator_daily_logs')
+    .select('*')
+    .order('log_date', { ascending: true })
+    .limit(1000);
+  if (error) handleDbError(error, OperationType.LIST, 'generator_daily_logs');
+  return (data ?? [])
+    .map((r) => normalizeRowNumbers(r as DailyGeneratorLog, DAILY_LOG_NUMERIC_KEYS))
+    .sort((a, b) => a.log_date.localeCompare(b.log_date) || a.generator_id.localeCompare(b.generator_id));
 }
 
 async function writeHourMeterHistory(
@@ -681,7 +557,8 @@ async function writeHourMeterHistory(
 ): Promise<void> {
   const id = generateSafeId('hmh');
   try {
-    await setDoc(doc(db, 'generator_hour_meter_history', id), {
+    const { error } = await supabase.from('generator_hour_meter_history').insert({
+      id,
       daily_log_id: entry.daily_log_id,
       generator_id: entry.generator_id,
       log_date: entry.log_date,
@@ -691,8 +568,8 @@ async function writeHourMeterHistory(
       reason: cleanStr(entry.reason, 400),
       actor_uid: actor.uid,
       actor_name: cleanStr(actor.displayName, 120) || 'Staff',
-      created_at: serverTimestamp(),
     });
+    if (error) console.warn('Hour meter history write skipped:', error.message);
   } catch (error) {
     console.warn('Hour meter history write skipped:', error);
   }
@@ -700,27 +577,25 @@ async function writeHourMeterHistory(
 
 async function recalculateAndPersistChain(
   actor: UserProfile,
-  generatorId: string,
   allGenLogs: DailyGeneratorLog[]
 ): Promise<number> {
   const updates = recomputeGeneratorChain(allGenLogs).filter((u) => u.changed);
   if (updates.length === 0) return 0;
 
-  // Apply in safe batches (Firestore batch limit = 500)
-  for (let i = 0; i < updates.length; i += 400) {
-    const chunk = updates.slice(i, i + 400);
-    const batch = writeBatch(db);
-    for (const u of chunk) {
-      batch.update(doc(db, 'generator_daily_logs', u.id), {
-        prev_hour_reading: u.prev_hour_reading,
-        daily_running_hours: u.daily_running_hours,
-        cumulative_hours: u.cumulative_hours,
-        updated_by: actor.uid,
-        updated_at: serverTimestamp(),
-      });
-    }
-    await batch.commit();
-  }
+  await Promise.all(
+    updates.map(async (u) => {
+      const { error } = await supabase
+        .from('generator_daily_logs')
+        .update({
+          prev_hour_reading: u.prev_hour_reading,
+          daily_running_hours: u.daily_running_hours,
+          cumulative_hours: u.cumulative_hours,
+          updated_by: actor.uid,
+        })
+        .eq('id', u.id);
+      if (error) handleDbError(error, OperationType.UPDATE, `generator_daily_logs/${u.id}`);
+    })
+  );
   return updates.length;
 }
 
@@ -729,22 +604,22 @@ export async function saveDailyGeneratorLog(
   input: DailyGeneratorLogInput,
   options?: { isEdit?: boolean }
 ): Promise<{ id: string; recalculatedCount: number }> {
+  assertSupabaseConfigured();
   const id = makeDailyLogDocId(input.generator_id, input.log_date);
-  const docRef = doc(db, 'generator_daily_logs', id);
 
-  let existingSnap;
-  try {
-    existingSnap = await getDoc(docRef);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `generator_daily_logs/${id}`);
-  }
+  const { data: existing, error: lookupError } = await supabase
+    .from('generator_daily_logs')
+    .select('id, curr_hour_reading')
+    .eq('id', id)
+    .maybeSingle();
+  if (lookupError) handleDbError(lookupError, OperationType.GET, `generator_daily_logs/${id}`);
 
-  const exists = existingSnap.exists();
+  const exists = Boolean(existing);
   if (exists && !options?.isEdit) {
     throw new Error(`DUPLICATE_DAILY_LOG:${id}`);
   }
 
-  const oldReading = exists ? numOrNull(existingSnap.data()?.curr_hour_reading) : null;
+  const oldReading = exists ? numOrNull((existing as Record<string, unknown>).curr_hour_reading) : null;
 
   const body = {
     generator_name: cleanStr(input.generator_name, 120) || 'Generator',
@@ -766,86 +641,90 @@ export async function saveDailyGeneratorLog(
     remarks: cleanStr(input.remarks, 600),
     recorded_by: cleanStr(input.recorded_by, 120) || actor.displayName,
     updated_by: actor.uid,
-    updated_at: serverTimestamp(),
   };
 
-  try {
-    if (exists) {
-      await updateDoc(docRef, body);
+  if (exists) {
+    const { error } = await supabase.from('generator_daily_logs').update(body).eq('id', id);
+    if (error) handleDbError(error, OperationType.UPDATE, `generator_daily_logs/${id}`);
+    await writeHourMeterHistory(actor, {
+      daily_log_id: id,
+      generator_id: input.generator_id,
+      log_date: input.log_date,
+      action: input.meter_reset ? 'meter_reset' : 'edit',
+      old_reading: oldReading,
+      new_reading: body.curr_hour_reading,
+      reason: body.reset_note || body.remarks || 'Edited daily logbook entry',
+    });
+    await logAudit(actor, 'UPDATE_DAILY_GEN_LOG', 'generator_daily_logs', id, `Updated ${input.generator_name} (${input.log_date})`);
+  } else {
+    const { error } = await supabase.from('generator_daily_logs').insert({
+      id,
+      generator_id: input.generator_id,
+      log_date: input.log_date,
+      ...body,
+      created_by: actor.uid,
+    });
+    if (error) handleDbError(error, OperationType.CREATE, `generator_daily_logs/${id}`);
+    if (input.meter_reset) {
       await writeHourMeterHistory(actor, {
         daily_log_id: id,
         generator_id: input.generator_id,
         log_date: input.log_date,
-        action: input.meter_reset ? 'meter_reset' : 'edit',
-        old_reading: oldReading,
+        action: 'meter_reset',
+        old_reading: body.prev_hour_reading,
         new_reading: body.curr_hour_reading,
-        reason: body.reset_note || body.remarks || 'Edited daily logbook entry',
+        reason: body.reset_note || 'Hour meter reset/replacement confirmed',
       });
-      await logAudit(actor, 'UPDATE_DAILY_GEN_LOG', 'generator_daily_logs', id, `Updated ${input.generator_name} (${input.log_date})`);
-    } else {
-      await setDoc(docRef, {
-        generator_id: input.generator_id,
-        log_date: input.log_date,
-        ...body,
-        created_by: actor.uid,
-        created_at: serverTimestamp(),
-      });
-      if (input.meter_reset) {
-        await writeHourMeterHistory(actor, {
-          daily_log_id: id,
-          generator_id: input.generator_id,
-          log_date: input.log_date,
-          action: 'meter_reset',
-          old_reading: body.prev_hour_reading,
-          new_reading: body.curr_hour_reading,
-          reason: body.reset_note || 'Hour meter reset/replacement confirmed',
-        });
-      }
-      await logAudit(actor, 'CREATE_DAILY_GEN_LOG', 'generator_daily_logs', id, `Added ${input.generator_name} (${input.log_date})`);
     }
-  } catch (error) {
-    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, `generator_daily_logs/${id}`);
+    await logAudit(actor, 'CREATE_DAILY_GEN_LOG', 'generator_daily_logs', id, `Added ${input.generator_name} (${input.log_date})`);
   }
 
-  // Recalculate all subsequent records for this generator automatically
-  const genSnap = await getDocs(query(collection(db, 'generator_daily_logs'), where('generator_id', '==', input.generator_id), limit(1000)));
-  const allGenLogs = genSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DailyGeneratorLog, 'id'>) }));
-  const recalculatedCount = await recalculateAndPersistChain(actor, input.generator_id, allGenLogs);
+  const { data: genRows, error: chainErr } = await supabase
+    .from('generator_daily_logs')
+    .select('*')
+    .eq('generator_id', input.generator_id)
+    .order('log_date', { ascending: true })
+    .limit(1000);
+  if (chainErr) handleDbError(chainErr, OperationType.LIST, 'generator_daily_logs');
+  const allGenLogs = (genRows ?? []).map((r) => normalizeRowNumbers(r as DailyGeneratorLog, DAILY_LOG_NUMERIC_KEYS));
+  const recalculatedCount = await recalculateAndPersistChain(actor, allGenLogs);
 
   return { id, recalculatedCount };
 }
 
 export async function deleteDailyGeneratorLog(actor: UserProfile, target: DailyGeneratorLog): Promise<number> {
-  try {
-    await deleteDoc(doc(db, 'generator_daily_logs', target.id));
-    await writeHourMeterHistory(actor, {
-      daily_log_id: target.id,
-      generator_id: target.generator_id,
-      log_date: target.log_date,
-      action: 'delete',
-      old_reading: target.curr_hour_reading,
-      new_reading: null,
-      reason: 'Deleted by Admin',
-    });
-    await logAudit(actor, 'DELETE_DAILY_GEN_LOG', 'generator_daily_logs', target.id, `Deleted ${target.generator_name} (${target.log_date})`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `generator_daily_logs/${target.id}`);
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase.from('generator_daily_logs').delete().eq('id', target.id);
+  if (error) handleDbError(error, OperationType.DELETE, `generator_daily_logs/${target.id}`);
+  await writeHourMeterHistory(actor, {
+    daily_log_id: target.id,
+    generator_id: target.generator_id,
+    log_date: target.log_date,
+    action: 'delete',
+    old_reading: target.curr_hour_reading,
+    new_reading: null,
+    reason: 'Deleted by Admin',
+  });
+  await logAudit(actor, 'DELETE_DAILY_GEN_LOG', 'generator_daily_logs', target.id, `Deleted ${target.generator_name} (${target.log_date})`);
 
-  const genSnap = await getDocs(query(collection(db, 'generator_daily_logs'), where('generator_id', '==', target.generator_id), limit(1000)));
-  const remaining = genSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DailyGeneratorLog, 'id'>) }));
-  return recalculateAndPersistChain(actor, target.generator_id, remaining);
+  const { data: genRows, error: chainErr } = await supabase
+    .from('generator_daily_logs')
+    .select('*')
+    .eq('generator_id', target.generator_id)
+    .order('log_date', { ascending: true })
+    .limit(1000);
+  if (chainErr) handleDbError(chainErr, OperationType.LIST, 'generator_daily_logs');
+  const remaining = (genRows ?? []).map((r) => normalizeRowNumbers(r as DailyGeneratorLog, DAILY_LOG_NUMERIC_KEYS));
+  return recalculateAndPersistChain(actor, remaining);
 }
 
 export async function fetchGeneratorMaintenanceLogs(): Promise<GeneratorMaintenanceLog[]> {
-  try {
-    const snap = await getDocs(query(collection(db, 'generator_maintenance_logs'), limit(500)));
-    return snap.docs
-      .map((d) => ({ id: d.id, ...(d.data() as Omit<GeneratorMaintenanceLog, 'id'>) }))
-      .sort((a, b) => (b.last_service_date || '').localeCompare(a.last_service_date || ''));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'generator_maintenance_logs');
-  }
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.from('generator_maintenance_logs').select('*').limit(500);
+  if (error) handleDbError(error, OperationType.LIST, 'generator_maintenance_logs');
+  return (data ?? [])
+    .map((r) => normalizeRowNumbers(r as GeneratorMaintenanceLog, MAINT_NUMERIC_KEYS))
+    .sort((a, b) => (b.last_service_date || '').localeCompare(a.last_service_date || ''));
 }
 
 export async function saveGeneratorMaintenanceLog(
@@ -853,6 +732,7 @@ export async function saveGeneratorMaintenanceLog(
   input: GeneratorMaintenanceLogInput,
   existingId?: string
 ): Promise<string> {
+  assertSupabaseConfigured();
   const id = existingId || generateSafeId('gmnt');
   const body = {
     generator_name: cleanStr(input.generator_name, 120) || 'Generator',
@@ -864,58 +744,57 @@ export async function saveGeneratorMaintenanceLog(
     cost: numOrNull(input.cost),
     remarks: cleanStr(input.remarks, 500),
     updated_by: actor.uid,
-    updated_at: serverTimestamp(),
   };
 
-  try {
-    if (existingId) {
-      await updateDoc(doc(db, 'generator_maintenance_logs', id), body);
-      await logAudit(actor, 'UPDATE_GEN_MAINT', 'generator_maintenance_logs', id, `Updated ${input.task_type} for ${input.generator_name}`);
-    } else {
-      await setDoc(doc(db, 'generator_maintenance_logs', id), {
-        generator_id: input.generator_id,
-        ...body,
-        created_by: actor.uid,
-        created_at: serverTimestamp(),
-      });
-      await logAudit(actor, 'CREATE_GEN_MAINT', 'generator_maintenance_logs', id, `Logged ${input.task_type} for ${input.generator_name}`);
-    }
-  } catch (error) {
-    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `generator_maintenance_logs/${id}`);
+  if (existingId) {
+    const { error } = await supabase.from('generator_maintenance_logs').update(body).eq('id', id);
+    if (error) handleDbError(error, OperationType.UPDATE, `generator_maintenance_logs/${id}`);
+    await logAudit(actor, 'UPDATE_GEN_MAINT', 'generator_maintenance_logs', id, `Updated ${input.task_type} for ${input.generator_name}`);
+  } else {
+    const { error } = await supabase.from('generator_maintenance_logs').insert({
+      id,
+      generator_id: input.generator_id,
+      ...body,
+      created_by: actor.uid,
+    });
+    if (error) handleDbError(error, OperationType.CREATE, `generator_maintenance_logs/${id}`);
+    await logAudit(actor, 'CREATE_GEN_MAINT', 'generator_maintenance_logs', id, `Logged ${input.task_type} for ${input.generator_name}`);
   }
   return id;
 }
 
 export async function deleteGeneratorMaintenanceLog(admin: UserProfile, id: string): Promise<void> {
-  try {
-    await deleteDoc(doc(db, 'generator_maintenance_logs', id));
-    await logAudit(admin, 'DELETE_GEN_MAINT', 'generator_maintenance_logs', id, `Deleted maintenance log ${id}`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `generator_maintenance_logs/${id}`);
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase.from('generator_maintenance_logs').delete().eq('id', id);
+  if (error) handleDbError(error, OperationType.DELETE, `generator_maintenance_logs/${id}`);
+  await logAudit(admin, 'DELETE_GEN_MAINT', 'generator_maintenance_logs', id, `Deleted maintenance log ${id}`);
 }
 
 export async function fetchHourMeterHistory(): Promise<HourMeterHistory[]> {
-  try {
-    const snap = await getDocs(query(collection(db, 'generator_hour_meter_history'), orderBy('created_at', 'desc'), limit(100)));
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<HourMeterHistory, 'id'>) }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'generator_hour_meter_history');
-  }
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('generator_hour_meter_history')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (error) handleDbError(error, OperationType.LIST, 'generator_hour_meter_history');
+  return (data ?? []).map((r) => normalizeRowNumbers(r as HourMeterHistory, HMH_NUMERIC_KEYS));
 }
 
 // ─────────────────────────────────────────────
 // Smart Energy Meter & 315 kVA Transformer Management
 // ─────────────────────────────────────────────
 export async function fetchEnergyMeterReadings(): Promise<EnergyMeterReading[]> {
-  try {
-    const snap = await getDocs(query(collection(db, 'energy_meter_readings'), limit(1000)));
-    return snap.docs
-      .map((d) => ({ id: d.id, ...(d.data() as Omit<EnergyMeterReading, 'id'>) }))
-      .sort((a, b) => a.reading_date.localeCompare(b.reading_date));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'energy_meter_readings');
-  }
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('energy_meter_readings')
+    .select('*')
+    .order('reading_date', { ascending: true })
+    .limit(1000);
+  if (error) handleDbError(error, OperationType.LIST, 'energy_meter_readings');
+  return (data ?? [])
+    .map((r) => normalizeRowNumbers(r as EnergyMeterReading, ENERGY_READING_NUMERIC_KEYS))
+    .sort((a, b) => a.reading_date.localeCompare(b.reading_date));
 }
 
 async function writeEnergyAudit(
@@ -931,7 +810,8 @@ async function writeEnergyAudit(
 ): Promise<void> {
   const id = generateSafeId('eau');
   try {
-    await setDoc(doc(db, 'energy_audit_logs', id), {
+    const { error } = await supabase.from('energy_audit_logs').insert({
+      id,
       reading_id: entry.reading_id,
       reading_date: entry.reading_date,
       action: entry.action,
@@ -940,8 +820,8 @@ async function writeEnergyAudit(
       reason: cleanStr(entry.reason, 400),
       actor_uid: actor.uid,
       actor_name: cleanStr(actor.displayName, 120) || 'Staff',
-      created_at: serverTimestamp(),
     });
+    if (error) console.warn('Energy audit write skipped:', error.message);
   } catch (error) {
     console.warn('Energy audit write skipped:', error);
   }
@@ -952,19 +832,21 @@ export async function saveEnergyMeterReading(
   input: EnergyMeterReadingInput,
   options?: { isEdit?: boolean }
 ): Promise<string> {
+  assertSupabaseConfigured();
   const id = makeEnergyDocId(input.reading_date);
-  const docRef = doc(db, 'energy_meter_readings', id);
-  let snap;
-  try {
-    snap = await getDoc(docRef);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `energy_meter_readings/${id}`);
-  }
-  const exists = snap.exists();
+
+  const { data: existing, error: lookupError } = await supabase
+    .from('energy_meter_readings')
+    .select('id, total_kwh')
+    .eq('id', id)
+    .maybeSingle();
+  if (lookupError) handleDbError(lookupError, OperationType.GET, `energy_meter_readings/${id}`);
+
+  const exists = Boolean(existing);
   if (exists && !options?.isEdit) {
     throw new Error(`DUPLICATE_ENERGY_READING:${id}`);
   }
-  const oldTotal = exists ? numOrNull(snap.data()?.total_kwh) : null;
+  const oldTotal = exists ? numOrNull((existing as Record<string, unknown>).total_kwh) : null;
 
   const body = {
     reading_time: cleanStr(input.reading_time, 16),
@@ -980,72 +862,69 @@ export async function saveEnergyMeterReading(
     remarks: cleanStr(input.remarks, 600),
     operator_name: cleanStr(input.operator_name, 120) || actor.displayName,
     updated_by: actor.uid,
-    updated_at: serverTimestamp(),
   };
 
-  try {
-    if (exists) {
-      await updateDoc(docRef, body);
+  if (exists) {
+    const { error } = await supabase.from('energy_meter_readings').update(body).eq('id', id);
+    if (error) handleDbError(error, OperationType.UPDATE, `energy_meter_readings/${id}`);
+    await writeEnergyAudit(actor, {
+      reading_id: id,
+      reading_date: input.reading_date,
+      action: input.meter_reset ? 'meter_reset' : 'edit',
+      old_total_kwh: oldTotal,
+      new_total_kwh: body.total_kwh,
+      reason: body.reset_note || body.remarks || 'Edited ST Energy Meter reading',
+    });
+    await logAudit(actor, 'UPDATE_ENERGY_READING', 'energy_meter_readings', id, `Updated ST meter reading (${input.reading_date})`);
+  } else {
+    const { error } = await supabase.from('energy_meter_readings').insert({
+      id,
+      reading_date: input.reading_date,
+      ...body,
+      created_by: actor.uid,
+    });
+    if (error) handleDbError(error, OperationType.CREATE, `energy_meter_readings/${id}`);
+    if (input.meter_reset) {
       await writeEnergyAudit(actor, {
         reading_id: id,
         reading_date: input.reading_date,
-        action: input.meter_reset ? 'meter_reset' : 'edit',
-        old_total_kwh: oldTotal,
+        action: 'meter_reset',
+        old_total_kwh: null,
         new_total_kwh: body.total_kwh,
-        reason: body.reset_note || body.remarks || 'Edited ST Energy Meter reading',
+        reason: body.reset_note || 'Meter reset/replacement',
       });
-      await logAudit(actor, 'UPDATE_ENERGY_READING', 'energy_meter_readings', id, `Updated ST meter reading (${input.reading_date})`);
-    } else {
-      await setDoc(docRef, {
-        reading_date: input.reading_date,
-        ...body,
-        created_by: actor.uid,
-        created_at: serverTimestamp(),
-      });
-      if (input.meter_reset) {
-        await writeEnergyAudit(actor, {
-          reading_id: id,
-          reading_date: input.reading_date,
-          action: 'meter_reset',
-          old_total_kwh: null,
-          new_total_kwh: body.total_kwh,
-          reason: body.reset_note || 'Meter reset/replacement',
-        });
-      }
-      await logAudit(actor, 'CREATE_ENERGY_READING', 'energy_meter_readings', id, `Added ST meter reading (${input.reading_date})`);
     }
-  } catch (error) {
-    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, `energy_meter_readings/${id}`);
+    await logAudit(actor, 'CREATE_ENERGY_READING', 'energy_meter_readings', id, `Added ST meter reading (${input.reading_date})`);
   }
   return id;
 }
 
 export async function deleteEnergyMeterReading(admin: UserProfile, target: EnergyMeterReading): Promise<void> {
-  try {
-    await deleteDoc(doc(db, 'energy_meter_readings', target.id));
-    await writeEnergyAudit(admin, {
-      reading_id: target.id,
-      reading_date: target.reading_date,
-      action: 'delete',
-      old_total_kwh: target.total_kwh,
-      new_total_kwh: null,
-      reason: 'Deleted by Admin',
-    });
-    await logAudit(admin, 'DELETE_ENERGY_READING', 'energy_meter_readings', target.id, `Deleted reading (${target.reading_date})`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `energy_meter_readings/${target.id}`);
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase.from('energy_meter_readings').delete().eq('id', target.id);
+  if (error) handleDbError(error, OperationType.DELETE, `energy_meter_readings/${target.id}`);
+  await writeEnergyAudit(admin, {
+    reading_id: target.id,
+    reading_date: target.reading_date,
+    action: 'delete',
+    old_total_kwh: target.total_kwh,
+    new_total_kwh: null,
+    reason: 'Deleted by Admin',
+  });
+  await logAudit(admin, 'DELETE_ENERGY_READING', 'energy_meter_readings', target.id, `Deleted reading (${target.reading_date})`);
 }
 
 export async function fetchElectricityTariffs(): Promise<ElectricityTariff[]> {
-  try {
-    const snap = await getDocs(query(collection(db, 'electricity_tariffs'), limit(100)));
-    return snap.docs
-      .map((d) => ({ id: d.id, ...(d.data() as Omit<ElectricityTariff, 'id'>) }))
-      .sort((a, b) => b.effective_start.localeCompare(a.effective_start));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'electricity_tariffs');
-  }
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('electricity_tariffs')
+    .select('*')
+    .order('effective_start', { ascending: false })
+    .limit(100);
+  if (error) handleDbError(error, OperationType.LIST, 'electricity_tariffs');
+  return (data ?? [])
+    .map((r) => normalizeRowNumbers(r as ElectricityTariff, TARIFF_NUMERIC_KEYS))
+    .sort((a, b) => b.effective_start.localeCompare(a.effective_start));
 }
 
 export async function saveElectricityTariff(
@@ -1053,6 +932,7 @@ export async function saveElectricityTariff(
   input: ElectricityTariffInput,
   existingId?: string
 ): Promise<string> {
+  assertSupabaseConfigured();
   const id = existingId || generateSafeId('trf');
   const body = {
     name: cleanStr(input.name, 120) || 'Tariff Schedule',
@@ -1069,43 +949,42 @@ export async function saveElectricityTariff(
     vat_percent: numOrNull(input.vat_percent),
     other_charges: numOrNull(input.other_charges),
     updated_by: admin.uid,
-    updated_at: serverTimestamp(),
   };
-  try {
-    if (existingId) {
-      await updateDoc(doc(db, 'electricity_tariffs', id), body);
-      await logAudit(admin, 'UPDATE_TARIFF', 'electricity_tariffs', id, `Updated tariff ${body.name}`);
-    } else {
-      await setDoc(doc(db, 'electricity_tariffs', id), {
-        ...body,
-        created_by: admin.uid,
-        created_at: serverTimestamp(),
-      });
-      await logAudit(admin, 'CREATE_TARIFF', 'electricity_tariffs', id, `Created tariff ${body.name}`);
-    }
-  } catch (error) {
-    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `electricity_tariffs/${id}`);
+
+  if (existingId) {
+    const { error } = await supabase.from('electricity_tariffs').update(body).eq('id', id);
+    if (error) handleDbError(error, OperationType.UPDATE, `electricity_tariffs/${id}`);
+    await logAudit(admin, 'UPDATE_TARIFF', 'electricity_tariffs', id, `Updated tariff ${body.name}`);
+  } else {
+    const { error } = await supabase.from('electricity_tariffs').insert({
+      id,
+      ...body,
+      created_by: admin.uid,
+    });
+    if (error) handleDbError(error, OperationType.CREATE, `electricity_tariffs/${id}`);
+    await logAudit(admin, 'CREATE_TARIFF', 'electricity_tariffs', id, `Created tariff ${body.name}`);
   }
   return id;
 }
 
 export async function deleteElectricityTariff(admin: UserProfile, id: string): Promise<void> {
-  try {
-    await deleteDoc(doc(db, 'electricity_tariffs', id));
-    await logAudit(admin, 'DELETE_TARIFF', 'electricity_tariffs', id, `Deleted tariff ${id}`);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `electricity_tariffs/${id}`);
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase.from('electricity_tariffs').delete().eq('id', id);
+  if (error) handleDbError(error, OperationType.DELETE, `electricity_tariffs/${id}`);
+  await logAudit(admin, 'DELETE_TARIFF', 'electricity_tariffs', id, `Deleted tariff ${id}`);
 }
 
 export async function fetchEnergyMeterSettings(): Promise<EnergyMeterSettings> {
-  try {
-    const snap = await getDoc(doc(db, 'energy_meter_settings', 'main_315kva'));
-    if (snap.exists()) {
-      return { ...DEFAULT_ENERGY_SETTINGS, ...(snap.data() as EnergyMeterSettings) };
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, 'energy_meter_settings/main_315kva');
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('energy_meter_settings')
+    .select('*')
+    .eq('id', 'main_315kva')
+    .maybeSingle();
+  if (error) handleDbError(error, OperationType.GET, 'energy_meter_settings/main_315kva');
+  if (data) {
+    const normalized = normalizeRowNumbers(data as EnergyMeterSettings, ENERGY_SETTINGS_NUMERIC_KEYS);
+    return { ...DEFAULT_ENERGY_SETTINGS, ...normalized };
   }
   return DEFAULT_ENERGY_SETTINGS;
 }
@@ -1114,32 +993,32 @@ export async function saveEnergyMeterSettings(
   admin: UserProfile,
   settings: Omit<EnergyMeterSettings, 'updated_by' | 'updated_at'>
 ): Promise<void> {
-  try {
-    await setDoc(doc(db, 'energy_meter_settings', 'main_315kva'), {
-      transformer_capacity_kva: Math.max(1, Number(settings.transformer_capacity_kva) || 315),
-      system_voltage_hv: cleanStr(settings.system_voltage_hv, 40) || '11 kV',
-      system_voltage_lv: cleanStr(settings.system_voltage_lv, 40) || '415 V',
-      meter_name: cleanStr(settings.meter_name, 80) || 'ST Energy Meter',
-      tolerance_kwh: numOrNull(settings.tolerance_kwh) ?? 1,
-      target_pf: numOrNull(settings.target_pf) ?? 0.9,
-      load_normal_pct: numOrNull(settings.load_normal_pct) ?? 50,
-      load_high_pct: numOrNull(settings.load_high_pct) ?? 80,
-      no_load_loss_kw: numOrNull(settings.no_load_loss_kw),
-      full_load_loss_kw: numOrNull(settings.full_load_loss_kw),
-      updated_by: admin.uid,
-      updated_at: serverTimestamp(),
-    });
-    await logAudit(admin, 'UPDATE_ENERGY_SETTINGS', 'energy_meter_settings', 'main_315kva', 'Updated 315 kVA transformer settings');
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'energy_meter_settings/main_315kva');
-  }
+  assertSupabaseConfigured();
+  const { error } = await supabase.from('energy_meter_settings').upsert({
+    id: 'main_315kva',
+    transformer_capacity_kva: Math.max(1, Number(settings.transformer_capacity_kva) || 315),
+    system_voltage_hv: cleanStr(settings.system_voltage_hv, 40) || '11 kV',
+    system_voltage_lv: cleanStr(settings.system_voltage_lv, 40) || '415 V',
+    meter_name: cleanStr(settings.meter_name, 80) || 'ST Energy Meter',
+    tolerance_kwh: numOrNull(settings.tolerance_kwh) ?? 1,
+    target_pf: numOrNull(settings.target_pf) ?? 0.9,
+    load_normal_pct: numOrNull(settings.load_normal_pct) ?? 50,
+    load_high_pct: numOrNull(settings.load_high_pct) ?? 80,
+    no_load_loss_kw: numOrNull(settings.no_load_loss_kw),
+    full_load_loss_kw: numOrNull(settings.full_load_loss_kw),
+    updated_by: admin.uid,
+  });
+  if (error) handleDbError(error, OperationType.WRITE, 'energy_meter_settings/main_315kva');
+  await logAudit(admin, 'UPDATE_ENERGY_SETTINGS', 'energy_meter_settings', 'main_315kva', 'Updated 315 kVA transformer settings');
 }
 
 export async function fetchEnergyAuditLogs(): Promise<EnergyAuditLog[]> {
-  try {
-    const snap = await getDocs(query(collection(db, 'energy_audit_logs'), orderBy('created_at', 'desc'), limit(100)));
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<EnergyAuditLog, 'id'>) }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'energy_audit_logs');
-  }
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('energy_audit_logs')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (error) handleDbError(error, OperationType.LIST, 'energy_audit_logs');
+  return (data ?? []).map((r) => normalizeRowNumbers(r as EnergyAuditLog, ENERGY_AUDIT_NUMERIC_KEYS));
 }

@@ -58,7 +58,7 @@ import {
   saveDailyGeneratorLog,
   saveGeneratorMaintenanceLog,
 } from '../lib/sumsService';
-import { getFriendlyFirestoreError } from '../lib/firebase';
+import { getFriendlyDbError } from '../lib/supabase';
 import { useToast } from './ToastProvider';
 
 type SubTab = 'dashboard' | 'logbook' | 'reports' | 'maintenance';
@@ -137,7 +137,7 @@ export function DailyGeneratorLogbookView({ bn, user }: { bn: boolean; user: Use
       setMaintLogs(m);
       setHistory(h);
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     } finally {
       setLoading(false);
@@ -387,7 +387,7 @@ export function DailyGeneratorLogbookView({ bn, user }: { bn: boolean; user: Use
           bn ? 'পরিবর্তন করতে লগবুক টেবিল থেকে Edit বাটন ব্যবহার করুন।' : 'An entry already exists for this generator and date. Edit it from the Logbook table.'
         );
       } else {
-        const fr = getFriendlyFirestoreError(error);
+        const fr = getFriendlyDbError(error, bn);
         notify('error', fr.title, fr.description);
       }
     } finally {
@@ -403,7 +403,7 @@ export function DailyGeneratorLogbookView({ bn, user }: { bn: boolean; user: Use
       setDeleteTarget(null);
       await loadAll();
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     }
   };
@@ -430,7 +430,7 @@ export function DailyGeneratorLogbookView({ bn, user }: { bn: boolean; user: Use
       setMntRemarks('');
       await loadAll();
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     }
   };

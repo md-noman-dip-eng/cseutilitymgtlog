@@ -78,7 +78,7 @@ import {
   saveEnergyMeterReading,
   saveEnergyMeterSettings,
 } from '../lib/sumsService';
-import { getFriendlyFirestoreError } from '../lib/firebase';
+import { getFriendlyDbError } from '../lib/supabase';
 import { useToast } from './ToastProvider';
 
 type SubTab = 'dashboard' | 'logbook' | 'reports' | 'transformer' | 'integration' | 'settings';
@@ -228,7 +228,7 @@ export function EnergyTransformerView({ bn, user }: { bn: boolean; user: UserPro
       setCfgNoLoad(s.no_load_loss_kw !== null ? String(s.no_load_loss_kw) : '');
       setCfgFullLoad(s.full_load_loss_kw !== null ? String(s.full_load_loss_kw) : '');
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     } finally {
       setLoading(false);
@@ -583,7 +583,7 @@ export function EnergyTransformerView({ bn, user }: { bn: boolean; user: UserPro
           bn ? 'তালিকা থেকে Edit বাটন দিয়ে আপডেট করুন।' : 'Use Edit on the existing row to update it.'
         );
       } else {
-        const fr = getFriendlyFirestoreError(error);
+        const fr = getFriendlyDbError(error, bn);
         notify('error', fr.title, fr.description);
       }
     } finally {
@@ -600,7 +600,7 @@ export function EnergyTransformerView({ bn, user }: { bn: boolean; user: UserPro
       setDeleteTarget(null);
       await loadAll();
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     } finally {
       setSaving(false);
@@ -670,7 +670,7 @@ export function EnergyTransformerView({ bn, user }: { bn: boolean; user: UserPro
       resetTariffForm();
       await loadAll();
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     } finally {
       setSaving(false);
@@ -686,7 +686,7 @@ export function EnergyTransformerView({ bn, user }: { bn: boolean; user: UserPro
       notify('success', bn ? 'ট্যারিফ মুছে ফেলা হয়েছে' : 'Tariff deleted');
       await loadAll();
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     } finally {
       setSaving(false);
@@ -713,7 +713,7 @@ export function EnergyTransformerView({ bn, user }: { bn: boolean; user: UserPro
       notify('success', bn ? 'ট্রান্সফরমার সেটিংস আপডেট হয়েছে' : 'Transformer settings updated');
       await loadAll();
     } catch (error) {
-      const fr = getFriendlyFirestoreError(error);
+      const fr = getFriendlyDbError(error, bn);
       notify('error', fr.title, fr.description);
     } finally {
       setSaving(false);
