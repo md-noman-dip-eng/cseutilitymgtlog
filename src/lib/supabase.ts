@@ -29,6 +29,25 @@ const looksValidKey =
 export const isSupabaseConfigured: boolean = looksValidUrl && looksValidKey;
 
 export const supabaseUrl: string = rawUrl;
+export const supabasePublishableKey: string = rawKey;
+
+/**
+ * Checks whether Google OAuth is enabled in Supabase Auth before redirecting,
+ * preventing the browser from landing on a raw JSON 400 page when disabled.
+ */
+export async function isGoogleAuthEnabled(): Promise<boolean> {
+  if (!isSupabaseConfigured) return false;
+  try {
+    const res = await fetch(`${supabaseUrl}/auth/v1/settings`, {
+      headers: { apikey: supabasePublishableKey },
+    });
+    if (!res.ok) return true; // let standard OAuth surface server error
+    const data = (await res.json()) as { external?: { google?: boolean } };
+    return data.external?.google !== false;
+  } catch {
+    return true;
+  }
+}
 
 export const supabase: SupabaseClient = createClient(
   isSupabaseConfigured ? rawUrl : 'https://placeholder.supabase.co',
@@ -53,6 +72,36 @@ export function getAppRedirectUrl(): string {
   const base = import.meta.env.BASE_URL || '/';
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
   return `${window.location.origin}${normalizedBase}`;
+}
+
+export const INTERNAL_AUTH_DOMAIN = 'cseutility.app';
+const USERNAME_PATTERN = /^[a-z0-9._-]{3,40}$/;
+
+export function normalizeUsername(input: string): string {
+  return String(input || '').trim().toLowerCase().replace(/^@+/, '');
+}
+
+export function isValidUsername(input: string): boolean {
+  return USERNAME_PATTERN.test(normalizeUsername(input));
+}
+
+/**
+ * Maps a username to the internal synthetic email used by Supabase Auth.
+ * Existing email accounts containing "@" are passed through unchanged for compatibility.
+ */
+export function usernameToLoginEmail(input: string): string {
+  const cleaned = String(input || '').trim().toLowerCase().replace(/^@+/, '');
+  if (cleaned.includes('@')) return cleaned;
+  return `${cleaned}@${INTERNAL_AUTH_DOMAIN}`;
+}
+
+export function displayUserHandle(user: { username?: string | null; email?: string | null }): string {
+  if (user.username && user.username.trim()) return `@${user.username.trim()}`;
+  const email = (user.email || '').trim().toLowerCase();
+  if (email.endsWith(`@${INTERNAL_AUTH_DOMAIN}`)) {
+    return `@${email.slice(0, -(INTERNAL_AUTH_DOMAIN.length + 1))}`;
+  }
+  return email || 'user';
 }
 
 export class SupabaseConfigError extends Error {
@@ -135,12 +184,39 @@ export function getFriendlyAuthError(
   ) {
     return bn
       ? {
-          title: 'ইমেইল বা পাসওয়ার্ড ভুল',
-          description: 'আপনার অফিস ইমেইল ও পাসওয়ার্ড যাচাই করে আবার চেষ্টা করুন, অথবা পাসওয়ার্ড রিসেট করুন।',
+          title: 'ইউজারনেম বা পাসওয়ার্ড ভুল',
+          description: 'আপনার ইউজারনেম ও পাসওয়ার্ড যাচাই করে আবার চেষ্টা করুন, অথবা Admin-কে পাসওয়ার্ড রিসেট করতে বলুন।',
         }
       : {
-          title: 'Invalid email or password',
-          description: 'Check your office credentials and try again, or use Reset to recover access.',
+          title: 'Invalid username or password',
+          description: 'Check your username and password and try again, or ask your Admin to reset it.',
+        };
+  }
+
+  if (
+    raw.includes('username') &&
+    (raw.includes('already taken') || raw.includes('already exists') || code === '23505')
+  ) {
+    return bn
+      ? {
+          title: 'ইউজারনেমটি আগেই ব্যবহৃত হয়েছে',
+          description: 'অন্য একটি ইউজারনেম বেছে নিন অথবা আগের অ্যাকাউন্ট দিয়ে সাইন ইন করুন।',
+        }
+      : {
+          title: 'Username already taken',
+          description: 'Choose a different username or sign in with your existing account.',
+        };
+  }
+
+  if (raw.includes('username must be 3-40')) {
+    return bn
+      ? {
+          title: 'সঠিক ইউজারনেম দিন',
+          description: '৩-৪০ অক্ষরের মধ্যে ইংরেজি ছোট হাতের অক্ষর, সংখ্যা, ডট (.), আন্ডারস্কোর (_) বা হাইফেন (-) ব্যবহার করুন।',
+        }
+      : {
+          title: 'Invalid username format',
+          description: 'Use 3-40 characters with letters, numbers, dots (.), underscores (_), or hyphens (-).',
         };
   }
 
@@ -151,28 +227,28 @@ export function getFriendlyAuthError(
   ) {
     return bn
       ? {
-          title: 'ইমেইলটি আগেই নিবন্ধিত',
-          description: 'এই ইমেইল দিয়ে আগেই অ্যাকাউন্ট খোলা হয়েছে। সাইন ইন ট্যাবে গিয়ে লগইন করুন।',
+          title: 'ইউজারনেমটি আগেই নিবন্ধিত',
+          description: 'এই ইউজারনেম দিয়ে আগেই অ্যাকাউন্ট খোলা হয়েছে। সাইন ইন ট্যাবে গিয়ে লগইন করুন।',
         }
       : {
-          title: 'Email already registered',
-          description: 'An account with this email already exists. Switch to Sign in to access your dashboard.',
+          title: 'Account already registered',
+          description: 'An account with this username already exists. Switch to Sign in to access your dashboard.',
         };
   }
 
   if (raw.includes('email not confirmed') || code === 'email_not_confirmed') {
     return bn
       ? {
-          title: 'ইমেইল ভেরিফিকেশন বাকি আছে',
-          description: 'আপনার ইনবক্স খুলে কনফার্মেশন লিংকে ক্লিক করুন, তারপর আবার সাইন ইন করুন।',
+          title: 'ডাটাবেজ আপডেট প্রয়োজন',
+          description: 'ইমেইল ভেরিফিকেশন বন্ধ করতে Supabase SQL Editor-এ 003_username_password_auth.sql রান করুন।',
         }
       : {
-          title: 'Email confirmation required',
-          description: 'Open your inbox and click the confirmation link before signing in.',
+          title: 'Database update required',
+          description: 'Run supabase/migrations/003_username_password_auth.sql in Supabase SQL Editor to disable email confirmation.',
         };
   }
 
-  if (raw.includes('password should be at least') || raw.includes('weak password') || code === 'weak_password') {
+  if (raw.includes('password should be at least') || raw.includes('password must be at least') || raw.includes('weak password') || code === 'weak_password') {
     return bn
       ? {
           title: 'পাসওয়ার্ডটি দুর্বল',
@@ -184,15 +260,32 @@ export function getFriendlyAuthError(
         };
   }
 
+  if (
+    code === 'pgrst202' ||
+    code === '42p01' ||
+    raw.includes('could not find the function') ||
+    raw.includes('does not exist')
+  ) {
+    return bn
+      ? {
+          title: 'Supabase SQL সেটআপ বাকি আছে',
+          description: 'Supabase Dashboard → SQL Editor-এ supabase/setup_all.sql ফাইলটি পেস্ট করে Run করুন (এতে 001, 002 ও 003 একসাথে আছে)।',
+        }
+      : {
+          title: 'Supabase SQL setup required',
+          description: 'Paste and run supabase/setup_all.sql (or 001, 002, and 003 in order) inside Supabase SQL Editor.',
+        };
+  }
+
   if (raw.includes('invalid email') || raw.includes('unable to validate email')) {
     return bn
       ? {
-          title: 'সঠিক ইমেইল দিন',
-          description: 'একটি বৈধ ইমেইল ঠিকানা লিখুন, যেমন name@company.com।',
+          title: 'সঠিক ইউজারনেম দিন',
+          description: 'ইংরেজি অক্ষর ও সংখ্যা দিয়ে একটি বৈধ ইউজারনেম লিখুন (যেমন: rahim.substation)।',
         }
       : {
-          title: 'Invalid email address',
-          description: 'Enter a valid email address such as name@company.com.',
+          title: 'Invalid username',
+          description: 'Enter a valid username using letters, numbers, dots, underscores, or hyphens.',
         };
   }
 
@@ -310,26 +403,48 @@ export function getFriendlyDbError(
   }
 
   if (code === '23505' || raw.includes('duplicate key')) {
+    const isUsername = raw.includes('username');
     return bn
       ? {
-          title: 'তথ্য আগেই সংরক্ষিত আছে',
-          description: 'একই তারিখ বা নামের রেকর্ড ইতোমধ্যে ডাটাবেজে আছে।',
+          title: isUsername ? 'ইউজারনেমটি আগেই ব্যবহৃত হয়েছে' : 'তথ্য আগেই সংরক্ষিত আছে',
+          description: isUsername
+            ? 'অন্য একটি ইউজারনেম ব্যবহার করে আবার চেষ্টা করুন।'
+            : 'একই তারিখ বা নামের রেকর্ড ইতোমধ্যে ডাটাবেজে আছে।',
         }
       : {
-          title: 'Duplicate record',
-          description: 'A record with this unique key already exists in the database.',
+          title: isUsername ? 'Username already taken' : 'Duplicate record',
+          description: isUsername
+            ? 'Choose a different username and try again.'
+            : 'A record with this unique key already exists in the database.',
         };
   }
 
-  if (code === '42p01' || raw.includes('does not exist')) {
+  if (code === '22023') {
     return bn
       ? {
-          title: 'ডাটাবেজ টেবিল পাওয়া যায়নি',
-          description: 'অনুগ্রহ করে Supabase SQL Editor-এ 001_initial_schema.sql এবং 002_rls_policies.sql রান করুন।',
+          title: 'ইনপুট তথ্য সঠিক নয়',
+          description: error instanceof Error ? error.message : 'অনুগ্রহ করে ইউজারনেম ও পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর) যাচাই করুন।',
         }
       : {
-          title: 'Database table missing',
-          description: 'Run supabase/migrations/001_initial_schema.sql and 002_rls_policies.sql in Supabase SQL Editor.',
+          title: 'Invalid input',
+          description: error instanceof Error ? error.message : 'Check the username format and password (minimum 6 characters).',
+        };
+  }
+
+  if (
+    code === '42p01' ||
+    code === 'pgrst202' ||
+    raw.includes('does not exist') ||
+    raw.includes('could not find the function')
+  ) {
+    return bn
+      ? {
+          title: 'ডাটাবেজ সেটআপ বাকি আছে',
+          description: 'Supabase SQL Editor-এ supabase/setup_all.sql ফাইলটি পেস্ট করে Run করুন (অথবা 001, 002 ও 003 ক্রমানুসারে)।',
+        }
+      : {
+          title: 'Database setup required',
+          description: 'Paste and run supabase/setup_all.sql (or 001, 002, and 003 in order) in Supabase SQL Editor.',
         };
   }
 

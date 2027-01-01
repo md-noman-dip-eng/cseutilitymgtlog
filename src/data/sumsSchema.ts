@@ -51,6 +51,7 @@ export const SUMS_FIELDS: Record<SumsCollection, FieldDef[]> = {
 
 export interface UserProfile {
   uid: string;
+  username?: string | null;
   email: string;
   displayName: string;
   role: UserRole;
@@ -78,6 +79,7 @@ export interface StaffInvite {
 export interface AccessRequest {
   id: string;
   uid: string;
+  username?: string | null;
   email: string;
   displayName: string;
   department: string;

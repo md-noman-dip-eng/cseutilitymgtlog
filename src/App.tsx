@@ -11,8 +11,9 @@ import {
   type SumsView,
   type UserProfile,
 } from './data/sumsSchema';
-import { getFriendlyDbError, isSupabaseConfigured, supabase } from './lib/supabase';
+import { displayUserHandle, getFriendlyDbError, isSupabaseConfigured, supabase } from './lib/supabase';
 import {
+  checkBootstrapNeeded,
   ensureOrClaimUserProfile,
   fetchAccessRequests,
   fetchAuditLogs,
@@ -53,9 +54,10 @@ function SumsApp() {
 
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
-  const [isRecoveryMode, setIsRecoveryMode] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [pendingRequest, setPendingRequest] = useState<AccessRequest | null>(null);
+  const [bootstrapNeeded, setBootstrapNeeded] = useState(false);
+  const [migrationMissing, setMigrationMissing] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [allData, setAllData] = useState<Record<SumsCollection, SumsRecord[]>>(EMPTY_DATA);
@@ -108,12 +110,21 @@ function SumsApp() {
     [bn, notify]
   );
 
+  const refreshBootstrap = useCallback(async (): Promise<{ needed: boolean; migrationMissing: boolean }> => {
+    if (!isSupabaseConfigured) return { needed: false, migrationMissing: false };
+    const res = await checkBootstrapNeeded();
+    setBootstrapNeeded(res.needed);
+    setMigrationMissing(res.migrationMissing);
+    return res;
+  }, []);
+
   const resolveUser = useCallback(
     async (sbUser: User | null) => {
       setAuthUser(sbUser);
-      if (!sbUser || !sbUser.email || !sbUser.email_confirmed_at) {
+      if (!sbUser) {
         setProfile(null);
         setPendingRequest(null);
+        await refreshBootstrap();
         setAuthReady(true);
         return;
       }
@@ -122,15 +133,19 @@ function SumsApp() {
           ? sbUser.user_metadata.full_name
           : typeof sbUser.user_metadata?.display_name === 'string'
             ? sbUser.user_metadata.display_name
-            : null;
+            : typeof sbUser.user_metadata?.username === 'string'
+              ? sbUser.user_metadata.username
+              : null;
       try {
         const { profile: resolved, pendingRequest: req } = await ensureOrClaimUserProfile({
           uid: sbUser.id,
-          email: sbUser.email,
+          email: sbUser.email || '',
           displayName: metaName,
         });
         setProfile(resolved);
         setPendingRequest(req);
+        setBootstrapNeeded(false);
+        setMigrationMissing(false);
         if (resolved && resolved.status === 'active') {
           await loadAll(resolved);
         }
@@ -143,7 +158,7 @@ function SumsApp() {
         setAuthReady(true);
       }
     },
-    [bn, loadAll, notify]
+    [bn, loadAll, notify, refreshBootstrap]
   );
 
   useEffect(() => {
@@ -158,17 +173,8 @@ function SumsApp() {
       void resolveUser(data.session?.user ?? null);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!mounted) return;
-      if (event === 'PASSWORD_RECOVERY') {
-        setIsRecoveryMode(true);
-        setAuthUser(session?.user ?? null);
-        setAuthReady(true);
-        return;
-      }
-      if (event === 'SIGNED_OUT') {
-        setIsRecoveryMode(false);
-      }
       void resolveUser(session?.user ?? null);
     });
 
@@ -182,7 +188,6 @@ function SumsApp() {
     await supabase.auth.signOut();
     setProfile(null);
     setPendingRequest(null);
-    setIsRecoveryMode(false);
     setAllData(EMPTY_DATA);
     setUsers([]);
     setInvites([]);
@@ -205,7 +210,7 @@ function SumsApp() {
     );
   }
 
-  if (isRecoveryMode || !authUser || !authUser.email_confirmed_at || !profile || profile.status === 'suspended') {
+  if (!authUser || !profile || profile.status === 'suspended') {
     return (
       <SumsAuth
         bn={bn}
@@ -213,8 +218,9 @@ function SumsApp() {
         onToggleLang={() => setBn((v) => !v)}
         onToggleTheme={() => setDark((v) => !v)}
         currentUser={authUser}
-        isRecoveryMode={isRecoveryMode}
-        onClearRecovery={() => setIsRecoveryMode(false)}
+        bootstrapNeeded={bootstrapNeeded}
+        migrationMissing={migrationMissing}
+        onRecheckDatabase={refreshBootstrap}
         pendingRequest={pendingRequest}
         isSuspended={profile?.status === 'suspended'}
         onRefreshSession={async () => {
@@ -323,6 +329,7 @@ function SumsApp() {
 
         <div className="mt-auto pt-3 border-t border-[#91b7ae]/40 text-xs opacity-80 px-1">
           <p className="font-semibold truncate">{profile.displayName}</p>
+          <p className="font-mono text-[11px] opacity-80 truncate">{displayUserHandle(profile)}</p>
           <p className="capitalize truncate">{profile.role}</p>
         </div>
       </aside>

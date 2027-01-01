@@ -131,6 +131,89 @@ export async function ensureOrClaimUserProfile(authUser: {
   };
 }
 
+export async function checkBootstrapNeeded(): Promise<{ needed: boolean; migrationMissing: boolean }> {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.rpc('check_bootstrap_needed');
+  if (error) {
+    const code = String((error as { code?: string }).code ?? '').toLowerCase();
+    const msg = String(error.message ?? '').toLowerCase();
+    if (
+      code === 'pgrst202' ||
+      code === '42p01' ||
+      msg.includes('could not find the function') ||
+      msg.includes('does not exist')
+    ) {
+      return { needed: false, migrationMissing: true };
+    }
+    return { needed: false, migrationMissing: false };
+  }
+  return { needed: Boolean(data), migrationMissing: false };
+}
+
+export async function registerUsernameAccount(input: {
+  username: string;
+  password: string;
+  displayName: string;
+  department: string;
+  reason: string;
+}): Promise<{ uid: string; username: string; status: 'admin_created' | 'pending_approval' }> {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.rpc('register_username_account', {
+    p_username: input.username,
+    p_password: input.password,
+    p_display_name: input.displayName,
+    p_department: input.department,
+    p_reason: input.reason,
+  });
+  if (error) {
+    handleDbError(error, OperationType.CREATE, 'rpc/register_username_account');
+  }
+  return data as { uid: string; username: string; status: 'admin_created' | 'pending_approval' };
+}
+
+export async function adminCreateUser(input: {
+  username: string;
+  password: string;
+  displayName: string;
+  department: string;
+  role: UserRole;
+}): Promise<{ uid: string; username: string; role: UserRole }> {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.rpc('admin_create_user', {
+    p_username: input.username,
+    p_password: input.password,
+    p_display_name: input.displayName,
+    p_department: input.department,
+    p_role: input.role,
+  });
+  if (error) {
+    handleDbError(error, OperationType.CREATE, 'rpc/admin_create_user');
+  }
+  return data as { uid: string; username: string; role: UserRole };
+}
+
+export async function adminResetUserPassword(targetUid: string, newPassword: string): Promise<void> {
+  assertSupabaseConfigured();
+  const { error } = await supabase.rpc('admin_reset_user_password', {
+    p_target_uid: targetUid,
+    p_new_password: newPassword,
+  });
+  if (error) {
+    handleDbError(error, OperationType.UPDATE, `rpc/admin_reset_user_password/${targetUid}`);
+  }
+}
+
+export async function approvePendingUser(requestId: string, role: UserRole): Promise<void> {
+  assertSupabaseConfigured();
+  const { error } = await supabase.rpc('approve_pending_user', {
+    p_request_id: requestId,
+    p_role: role,
+  });
+  if (error) {
+    handleDbError(error, OperationType.WRITE, `rpc/approve_pending_user/${requestId}`);
+  }
+}
+
 export async function submitAccessRequest(params: {
   uid: string;
   email: string;
@@ -311,11 +394,12 @@ export async function updateUserRoleOrStatus(
   await logAudit(admin, 'UPDATE_USER_ROLE', 'users', target.uid, `Set ${target.email} → ${role} (${status})`);
 }
 
-export async function deleteUserProfile(admin: UserProfile, target: UserProfile): Promise<void> {
+export async function deleteUserProfile(_admin: UserProfile, target: UserProfile): Promise<void> {
   assertSupabaseConfigured();
-  const { error } = await supabase.from('users').delete().eq('uid', target.uid);
-  if (error) handleDbError(error, OperationType.DELETE, `users/${target.uid}`);
-  await logAudit(admin, 'DELETE_USER', 'users', target.uid, `Removed user ${target.email}`);
+  const { error } = await supabase.rpc('admin_delete_user', {
+    p_target_uid: target.uid,
+  });
+  if (error) handleDbError(error, OperationType.DELETE, `rpc/admin_delete_user/${target.uid}`);
 }
 
 export async function approveAccessRequest(
@@ -323,12 +407,7 @@ export async function approveAccessRequest(
   req: AccessRequest,
   role: UserRole
 ): Promise<void> {
-  assertSupabaseConfigured();
-  const { error } = await supabase.rpc('approve_access_request', {
-    p_request_id: req.id,
-    p_role: role,
-  });
-  if (error) handleDbError(error, OperationType.WRITE, `access_requests/${req.id}`);
+  await approvePendingUser(req.id, role);
 }
 
 export async function rejectAccessRequest(admin: UserProfile, req: AccessRequest): Promise<void> {

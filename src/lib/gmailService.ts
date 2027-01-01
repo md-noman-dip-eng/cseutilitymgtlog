@@ -1,4 +1,4 @@
-import { assertSupabaseConfigured, getAppRedirectUrl, supabase } from './supabase';
+import { assertSupabaseConfigured, getAppRedirectUrl, isGoogleAuthEnabled, supabase } from './supabase';
 
 /** Gmail scopes required when requesting Google OAuth provider access through Supabase */
 export const GMAIL_SCOPES = [
@@ -65,6 +65,14 @@ export async function connectGmailWithGoogle(): Promise<{ accessToken: string; e
     cachedGmailAccessToken = currentProviderToken;
     cachedGmailEmail = sessionData.session?.user?.email || cachedGmailEmail || '';
     return { accessToken: currentProviderToken, email: cachedGmailEmail };
+  }
+
+  const googleEnabled = await isGoogleAuthEnabled();
+  if (!googleEnabled) {
+    throw new GmailAuthError(
+      'Google provider is not enabled yet in Supabase Dashboard → Authentication → Providers → Google.',
+      400
+    );
   }
 
   const { error } = await supabase.auth.signInWithOAuth({
