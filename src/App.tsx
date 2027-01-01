@@ -29,12 +29,13 @@ import { SumsSettings } from './components/SumsSettings';
 import { MonthlyGeneratorView } from './components/MonthlyGeneratorView';
 import { DailyGeneratorLogbookView } from './components/DailyGeneratorLogbookView';
 import { EnergyTransformerView } from './components/EnergyTransformerView';
+import { GmailView } from './components/GmailView';
 
 const EMPTY_DATA: Record<SumsCollection, SumsRecord[]> = {
   generators: [],
 };
 
-const NAV_KEYS: SumsView[] = ['dashboard', 'daily_logbook', 'monthly_generator', 'energy_transformer', 'generators', 'settings'];
+const NAV_KEYS: SumsView[] = ['dashboard', 'daily_logbook', 'monthly_generator', 'energy_transformer', 'generators', 'gmail', 'settings'];
 
 function SumsApp() {
   const { notify } = useToast();
@@ -341,6 +342,8 @@ function SumsApp() {
             onRefresh={() => loadAll(profile)}
           />
         )}
+
+        {view === 'gmail' && <GmailView bn={bn} />}
 
         {view === 'settings' && (
           <SumsSettings

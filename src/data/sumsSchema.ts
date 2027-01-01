@@ -8,7 +8,7 @@ export const BOOTSTRAP_ADMIN_EMAIL = 'muhammadnoman1844@gmail.com';
 
 export type SumsCollection = 'generators';
 
-export type SumsView = 'dashboard' | 'daily_logbook' | 'monthly_generator' | 'energy_transformer' | SumsCollection | 'settings';
+export type SumsView = 'dashboard' | 'daily_logbook' | 'monthly_generator' | 'energy_transformer' | SumsCollection | 'gmail' | 'settings';
 
 export type FieldType =
   | 'text'
@@ -36,6 +36,7 @@ export const VIEW_LABELS: Record<SumsView, { en: string; bn: string }> = {
   monthly_generator: { en: 'Monthly Gen Fuel', bn: 'মাসিক জেনারেটর ফুয়েল' },
   energy_transformer: { en: 'Energy & Transformer', bn: 'এনার্জি ও ট্রান্সফরমার' },
   generators: { en: 'Generators', bn: 'জেনারেটর' },
+  gmail: { en: 'Gmail', bn: 'জিমেইল' },
   settings: { en: 'Settings & Access', bn: 'সেটিংস ও অ্যাক্সেস' },
 };
 
