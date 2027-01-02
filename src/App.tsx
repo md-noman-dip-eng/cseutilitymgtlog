@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import {
-  SUMS_COLLECTIONS,
   VIEW_LABELS,
   type AccessRequest,
   type AuditLog,
   type StaffInvite,
-  type SumsCollection,
-  type SumsRecord,
   type SumsView,
   type UserProfile,
 } from './data/sumsSchema';
@@ -17,7 +14,6 @@ import {
   ensureOrClaimUserProfile,
   fetchAccessRequests,
   fetchAuditLogs,
-  fetchCollectionRows,
   fetchInvites,
   fetchUsers,
 } from './lib/sumsService';
@@ -25,18 +21,20 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './components/ToastProvider';
 import { SumsAuth } from './components/SumsAuth';
 import { SumsDashboard } from './components/SumsDashboard';
-import { SumsModuleView } from './components/SumsModuleView';
 import { SumsSettings } from './components/SumsSettings';
 import { MonthlyGeneratorView } from './components/MonthlyGeneratorView';
 import { DailyGeneratorLogbookView } from './components/DailyGeneratorLogbookView';
 import { EnergyTransformerView } from './components/EnergyTransformerView';
-import { GmailView } from './components/GmailView';
+import { EngineeringCalculatorSuite } from './components/calculators/EngineeringCalculatorSuite';
 
-const EMPTY_DATA: Record<SumsCollection, SumsRecord[]> = {
-  generators: [],
-};
-
-const NAV_KEYS: SumsView[] = ['dashboard', 'daily_logbook', 'monthly_generator', 'energy_transformer', 'generators', 'gmail', 'settings'];
+const NAV_KEYS: SumsView[] = [
+  'dashboard',
+  'daily_logbook',
+  'monthly_generator',
+  'energy_transformer',
+  'calculators',
+  'settings',
+];
 
 function SumsApp() {
   const { notify } = useToast();
@@ -60,7 +58,6 @@ function SumsApp() {
   const [migrationMissing, setMigrationMissing] = useState(false);
 
   const [loading, setLoading] = useState(false);
-  const [allData, setAllData] = useState<Record<SumsCollection, SumsRecord[]>>(EMPTY_DATA);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [invites, setInvites] = useState<StaffInvite[]>([]);
   const [requests, setRequests] = useState<AccessRequest[]>([]);
@@ -80,13 +77,6 @@ function SumsApp() {
       setLoading(true);
       setStatusMessage('');
       try {
-        const results = await Promise.all(SUMS_COLLECTIONS.map((c) => fetchCollectionRows(c)));
-        const next: Record<SumsCollection, SumsRecord[]> = { ...EMPTY_DATA };
-        SUMS_COLLECTIONS.forEach((c, idx) => {
-          next[c] = results[idx];
-        });
-        setAllData(next);
-
         if (active.role === 'admin') {
           const [u, inv, req, aud] = await Promise.all([
             fetchUsers(),
@@ -188,7 +178,6 @@ function SumsApp() {
     await supabase.auth.signOut();
     setProfile(null);
     setPendingRequest(null);
-    setAllData(EMPTY_DATA);
     setUsers([]);
     setInvites([]);
     setRequests([]);
@@ -355,7 +344,6 @@ function SumsApp() {
           <SumsDashboard
             bn={bn}
             user={profile}
-            data={allData}
             loading={loading}
             onRefresh={() => loadAll(profile)}
             onNavigate={setView}
@@ -374,17 +362,9 @@ function SumsApp() {
           <EnergyTransformerView bn={bn} user={profile} />
         )}
 
-        {SUMS_COLLECTIONS.includes(view as SumsCollection) && (
-          <SumsModuleView
-            bn={bn}
-            user={profile}
-            collectionName={view as SumsCollection}
-            allData={allData}
-            onRefresh={() => loadAll(profile)}
-          />
+        {view === 'calculators' && (
+          <EngineeringCalculatorSuite bn={bn} user={profile} />
         )}
-
-        {view === 'gmail' && <GmailView bn={bn} />}
 
         {view === 'settings' && (
           <SumsSettings

@@ -31,24 +31,6 @@ export const isSupabaseConfigured: boolean = looksValidUrl && looksValidKey;
 export const supabaseUrl: string = rawUrl;
 export const supabasePublishableKey: string = rawKey;
 
-/**
- * Checks whether Google OAuth is enabled in Supabase Auth before redirecting,
- * preventing the browser from landing on a raw JSON 400 page when disabled.
- */
-export async function isGoogleAuthEnabled(): Promise<boolean> {
-  if (!isSupabaseConfigured) return false;
-  try {
-    const res = await fetch(`${supabaseUrl}/auth/v1/settings`, {
-      headers: { apikey: supabasePublishableKey },
-    });
-    if (!res.ok) return true; // let standard OAuth surface server error
-    const data = (await res.json()) as { external?: { google?: boolean } };
-    return data.external?.google !== false;
-  } catch {
-    return true;
-  }
-}
-
 export const supabase: SupabaseClient = createClient(
   isSupabaseConfigured ? rawUrl : 'https://placeholder.supabase.co',
   isSupabaseConfigured ? rawKey : 'placeholder-publishable-key',
@@ -62,17 +44,6 @@ export const supabase: SupabaseClient = createClient(
     },
   }
 );
-
-/**
- * Computes the canonical redirect URL for GitHub Pages subpath (/cseutilitymgtlog/),
- * Cloudflare Pages (/), or preview environments without hardcoding localhost.
- */
-export function getAppRedirectUrl(): string {
-  if (typeof window === 'undefined') return '';
-  const base = import.meta.env.BASE_URL || '/';
-  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
-  return `${window.location.origin}${normalizedBase}`;
-}
 
 export const INTERNAL_AUTH_DOMAIN = 'cseutility.app';
 const USERNAME_PATTERN = /^[a-z0-9._-]{3,40}$/;

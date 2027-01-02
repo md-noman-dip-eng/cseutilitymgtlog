@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowRight, BookOpen, Fuel, Gauge, Zap } from 'lucide-react';
+import { ArrowRight, BookOpen, Calculator, Fuel, Gauge } from 'lucide-react';
 import {
   dhakaToday,
-  type SumsCollection,
-  type SumsRecord,
   type SumsView,
   type UserProfile,
 } from '../data/sumsSchema';
@@ -35,7 +33,6 @@ import {
 interface SumsDashboardProps {
   bn: boolean;
   user: UserProfile;
-  data: Record<SumsCollection, SumsRecord[]>;
   loading: boolean;
   onRefresh: () => Promise<void>;
   onNavigate?: (view: SumsView) => void;
@@ -51,7 +48,7 @@ const monthBounds = (year: number, month: number) => ({
   end: `${year}-${String(month).padStart(2, '0')}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`,
 });
 
-export function SumsDashboard({ bn, data, loading, onNavigate }: SumsDashboardProps) {
+export function SumsDashboard({ bn, loading, onNavigate }: SumsDashboardProps) {
   const todayISO = dhakaToday();
   const [curYear, curMonth] = todayISO.split('-').map(Number);
 
@@ -125,9 +122,11 @@ export function SumsDashboard({ bn, data, loading, onNavigate }: SumsDashboardPr
         sub: bn ? `আজ: ${fmtNum(todayGenHours)} ঘণ্টা` : `Today: ${fmtNum(todayGenHours)} h`,
       },
       {
-        label: bn ? 'সক্রিয় জেনারেটর' : 'Generators',
-        value: String(data.generators.length),
-        sub: bn ? `গড় PF: ${fmtNum(energyMonth.avg_pf)}` : `Avg PF: ${fmtNum(energyMonth.avg_pf)}`,
+        label: bn ? 'গড় পাওয়ার ফ্যাক্টর' : 'Avg Power Factor',
+        value: energyMonth.avg_pf !== null ? fmtNum(energyMonth.avg_pf, 3) : '—',
+        sub: bn
+          ? `লক্ষ্যমাত্রা: ${fmtNum(energySettings.target_pf ?? 0.9, 2)}`
+          : `Target: ${fmtNum(energySettings.target_pf ?? 0.9, 2)}`,
       },
     ];
 
@@ -144,7 +143,7 @@ export function SumsDashboard({ bn, data, loading, onNavigate }: SumsDashboardPr
     });
 
     return { kpis: cards, chartData: series };
-  }, [bn, curYear, curMonth, todayISO, data.generators.length, dailyLogs, monthlyGen, energyReadings, tariffs, energySettings]);
+  }, [bn, curYear, curMonth, todayISO, dailyLogs, monthlyGen, energyReadings, tariffs, energySettings]);
 
   if (loading || liveLoading) {
     return (
@@ -179,10 +178,10 @@ export function SumsDashboard({ bn, data, loading, onNavigate }: SumsDashboardPr
       icon: Gauge,
     },
     {
-      view: 'generators',
-      title: bn ? 'জেনারেটর তালিকা' : 'Generators',
-      desc: bn ? 'অফিসের জেনারেটর তথ্য ও কনফিগারেশন' : 'Manage office generator assets',
-      icon: Zap,
+      view: 'calculators',
+      title: bn ? 'ইঞ্জিনিয়ারিং ক্যালকুলেটর' : 'Engineering Calculators',
+      desc: bn ? 'কেবল, বাসবার, ট্রান্সফরমার, এসি, সোলার ও ইলেকট্রনিক্স' : 'Cable, busbar, transformer, HVAC, solar & electronics',
+      icon: Calculator,
     },
   ];
 

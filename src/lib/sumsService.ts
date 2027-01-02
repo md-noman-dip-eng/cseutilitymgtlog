@@ -1,12 +1,8 @@
 import {
-  SUMS_FIELDS,
-  dhakaToday,
   numOrNull,
   type AccessRequest,
   type AuditLog,
   type StaffInvite,
-  type SumsCollection,
-  type SumsRecord,
   type UserProfile,
   type UserRole,
   type UserStatus,
@@ -64,7 +60,6 @@ function normalizeRowNumbers<T extends object>(row: T, numericKeys: readonly str
   return copy as T;
 }
 
-const GENERATOR_NUMERIC_KEYS = ['capacity_kva', 'rated_pf', 'tank_capacity', 'service_hours'] as const;
 const MONTHLY_REPORT_NUMERIC_KEYS = [
   'capacity_kva', 'rated_pf', 'report_year', 'report_month',
   'opening_fuel', 'fuel_purchased', 'transfer_in', 'transfer_out', 'closing_fuel', 'diesel_price',
@@ -241,69 +236,6 @@ export async function submitAccessRequest(params: {
   return data as AccessRequest;
 }
 
-export async function fetchCollectionRows(colName: SumsCollection): Promise<SumsRecord[]> {
-  assertSupabaseConfigured();
-  const { data, error } = await supabase.from(colName).select('*').limit(500);
-  if (error) {
-    handleDbError(error, OperationType.LIST, colName);
-  }
-  return (data ?? []).map((row) =>
-    normalizeRowNumbers(row as SumsRecord, GENERATOR_NUMERIC_KEYS)
-  );
-}
-
-export async function saveModuleRecord(
-  actor: UserProfile,
-  colName: SumsCollection,
-  rawValues: Record<string, unknown>,
-  existingId?: string
-): Promise<string> {
-  assertSupabaseConfigured();
-  const id = existingId || generateSafeId(colName.slice(0, 3));
-  const payload: Record<string, unknown> = {};
-
-  for (const field of SUMS_FIELDS[colName]) {
-    const val = rawValues[field.key];
-    if (field.type === 'check') {
-      payload[field.key] = Boolean(val);
-    } else if (field.type === 'number') {
-      payload[field.key] = numOrNull(val);
-    } else if (field.type === 'generators') {
-      payload[field.key] = String(val || '');
-    } else if (field.key === 'name') {
-      payload[field.key] = cleanStr(val, 120) || 'Unnamed';
-    } else {
-      payload[field.key] = cleanStr(val, field.key === 'remarks' ? 500 : field.key === 'reason' ? 400 : 120);
-    }
-  }
-
-  if (existingId) {
-    const { error } = await supabase.from(colName).update(payload).eq('id', id);
-    if (error) handleDbError(error, OperationType.UPDATE, `${colName}/${id}`);
-    await logAudit(actor, `UPDATE_${colName.toUpperCase()}`, colName, id, `Updated ${colName} record`);
-  } else {
-    const { error } = await supabase.from(colName).insert({
-      id,
-      ...payload,
-      created_by: actor.uid,
-    });
-    if (error) handleDbError(error, OperationType.CREATE, `${colName}/${id}`);
-    await logAudit(actor, `CREATE_${colName.toUpperCase()}`, colName, id, `Created ${colName} record`);
-  }
-  return id;
-}
-
-export async function deleteModuleRecord(
-  actor: UserProfile,
-  colName: SumsCollection,
-  id: string
-): Promise<void> {
-  assertSupabaseConfigured();
-  const { error } = await supabase.from(colName).delete().eq('id', id);
-  if (error) handleDbError(error, OperationType.DELETE, `${colName}/${id}`);
-  await logAudit(actor, `DELETE_${colName.toUpperCase()}`, colName, id, `Deleted ${colName} record`);
-}
-
 // ─────────────────────────────────────────────
 // Admin Access Control Queries
 // ─────────────────────────────────────────────
@@ -418,23 +350,6 @@ export async function rejectAccessRequest(admin: UserProfile, req: AccessRequest
     .eq('id', req.id);
   if (error) handleDbError(error, OperationType.UPDATE, `access_requests/${req.id}`);
   await logAudit(admin, 'REJECT_REQUEST', 'access_requests', req.id, `Rejected ${req.email}`);
-}
-
-export async function seedSampleSumsData(admin: UserProfile): Promise<void> {
-  assertSupabaseConfigured();
-  void dhakaToday();
-  const { error } = await supabase.from('generators').upsert({
-    id: 'gen-main-01',
-    name: 'Main DG-315 kVA',
-    capacity_kva: 315,
-    rated_pf: 0.8,
-    tank_capacity: 1500,
-    meter_available: true,
-    service_hours: 250,
-    created_by: admin.uid,
-  });
-  if (error) handleDbError(error, OperationType.WRITE, 'generators');
-  await logAudit(admin, 'SEED_SAMPLE_DATA', 'generators', 'gen-main-01', 'Loaded starter generator record');
 }
 
 export function formatTimestamp(ts: string | null | undefined): string {

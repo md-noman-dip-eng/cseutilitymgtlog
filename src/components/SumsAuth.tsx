@@ -2,7 +2,10 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { User } from '@supabase/supabase-js';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   Lock,
@@ -68,6 +71,10 @@ export function SumsAuth({
   const [showPass, setShowPass] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checkingDb, setCheckingDb] = useState(false);
+  const [sqlText, setSqlText] = useState<string>('');
+  const [showSql, setShowSql] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
+  const [loadingSql, setLoadingSql] = useState(false);
   const [msg, setMsg] = useState<{ type: 'error' | 'success'; title: string; desc?: string } | null>(null);
 
   useEffect(() => {
@@ -75,6 +82,63 @@ export function SumsAuth({
       setMode('register');
     }
   }, [bootstrapNeeded]);
+
+  const loadSetupSql = async (): Promise<string> => {
+    if (sqlText) return sqlText;
+    setLoadingSql(true);
+    try {
+      const mod = await import('../../supabase/setup_all.sql?raw');
+      const content = mod.default;
+      setSqlText(content);
+      return content;
+    } finally {
+      setLoadingSql(false);
+    }
+  };
+
+  const handleCopySql = async () => {
+    try {
+      const content = await loadSetupSql();
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(content);
+        setCopiedSql(true);
+        notify(
+          'success',
+          bn ? 'SQL কোড কপি হয়েছে!' : 'SQL copied!',
+          bn
+            ? 'এখন Supabase SQL Editor খুলে Paste (Ctrl+V) করে Run দিন।'
+            : 'Now open Supabase SQL Editor, paste (Ctrl+V), and click Run.'
+        );
+        window.setTimeout(() => setCopiedSql(false), 3000);
+      } else {
+        setShowSql(true);
+        notify(
+          'info',
+          bn ? 'নিচের বক্স থেকে কপি করুন' : 'Select & copy from box below',
+          bn ? 'বক্সে ক্লিক করে Ctrl+A ও Ctrl+C চাপুন।' : 'Click inside the SQL box and press Ctrl+A then Ctrl+C.'
+        );
+      }
+    } catch {
+      try {
+        await loadSetupSql();
+      } catch {
+        // ignore secondary error
+      }
+      setShowSql(true);
+      notify(
+        'info',
+        bn ? 'নিচের বক্স থেকে কপি করুন' : 'Copy manually below',
+        bn ? 'ব্রাউজার অটো-কপি ব্লক করেছে। বক্সে ক্লিক করে Ctrl+A ও Ctrl+C চাপুন।' : 'Auto-copy was blocked. Click inside the box, press Ctrl+A then Ctrl+C.'
+      );
+    }
+  };
+
+  const handleToggleSql = async () => {
+    if (!showSql) {
+      await loadSetupSql();
+    }
+    setShowSql((v) => !v);
+  };
 
   const handleRecheckDb = async () => {
     setCheckingDb(true);
@@ -86,8 +150,8 @@ export function SumsAuth({
           'error',
           bn ? 'SQL সেটআপ এখনো পাওয়া যায়নি' : 'SQL setup not detected yet',
           bn
-            ? 'Supabase SQL Editor-এ supabase/setup_all.sql পেস্ট করে Run করুন, তারপর আবার চেক করুন।'
-            : 'Run supabase/setup_all.sql in Supabase SQL Editor, then click Check again.'
+            ? 'প্রথমে "SQL কপি করুন" চেপে SQL Editor-এ পেস্ট ও Run করুন, তারপর আবার চেক করুন।'
+            : 'First copy the SQL, paste & Run it in Supabase SQL Editor, then click Check again.'
         );
       } else {
         notify(
@@ -471,42 +535,86 @@ export function SumsAuth({
           {isSupabaseConfigured && migrationMissing && !currentUser && (
             <div
               role="alert"
-              className="mb-4 p-3.5 rounded-lg text-xs bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-800 space-y-2.5"
+              className="mb-4 p-4 rounded-xl text-xs bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-100 border border-amber-300 dark:border-amber-700 space-y-3"
             >
               <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-300" />
                 <div className="space-y-1">
-                  <p className="font-semibold">
-                    {bn ? 'একবার Supabase SQL সেটআপ রান করুন' : 'One-time Supabase SQL setup required'}
+                  <p className="font-semibold text-sm">
+                    {bn ? 'একবার Supabase ডাটাবেজ চালু করুন' : 'One-time Supabase SQL setup'}
                   </p>
-                  <p className="leading-relaxed">
+                  <p className="leading-relaxed opacity-90">
                     {bn
-                      ? 'আপনার Supabase ডাটাবেজে এখনো ইউজারনেম/পাসওয়ার্ডের টেবিল ও ফাংশন তৈরি হয়নি। নিচের SQL Editor লিংকে গিয়ে supabase/setup_all.sql ফাইলটি পেস্ট করে Run করুন (এতে 001, 002 ও 003 একসাথে আছে)।'
-                      : 'The database tables and login functions have not been created in Supabase yet. Open SQL Editor below, paste and run supabase/setup_all.sql (combines 001, 002 & 003), then click Check again.'}
+                      ? 'প্রথম Admin আইডি তৈরির আগে আপনার Supabase প্রজেক্টে নিচের SQL কোডটি একবার Run করতে হবে:'
+                      : 'Before creating your first Admin account, run this SQL once in your Supabase project:'}
                   </p>
+                  <ol className="list-decimal list-inside space-y-0.5 leading-relaxed pt-0.5">
+                    <li>{bn ? 'নিচের "SQL কপি করুন" বাটনে চাপ দিন।' : 'Click "Copy SQL" below.'}</li>
+                    <li>{bn ? '"SQL Editor খুলুন" বাটনে ক্লিক করুন।' : 'Click "Open SQL Editor".'}</li>
+                    <li>{bn ? 'নতুন ঘরে পেস্ট (Ctrl+V) করে সবুজ Run বাটনে চাপ দিন।' : 'Paste (Ctrl+V) and click the green Run button.'}</li>
+                    <li>{bn ? 'এখানে ফিরে "আবার চেক করুন" চাপুন।' : 'Return here and click "Check again".'}</li>
+                  </ol>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={loadingSql}
+                  onClick={() => void handleCopySql()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-[#00a66d] hover:bg-[#008f5d] text-white font-medium cursor-pointer transition-colors disabled:opacity-60"
+                >
+                  {copiedSql ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedSql
+                    ? bn ? 'কপি হয়েছে!' : 'Copied!'
+                    : loadingSql
+                      ? bn ? 'লোড হচ্ছে...' : 'Loading...'
+                      : bn ? 'SQL কপি করুন' : 'Copy SQL'}
+                </button>
+
                 <a
                   href="https://supabase.com/dashboard/project/vgduyrsjdmthroxnyshj/sql/new"
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-700 hover:bg-amber-800 text-white font-medium transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-amber-700 hover:bg-amber-800 text-white font-medium transition-colors"
                 >
-                  {bn ? 'Supabase SQL Editor খুলুন' : 'Open SQL Editor'}
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  {bn ? 'SQL Editor খুলুন' : 'Open SQL Editor'}
                 </a>
+
                 <button
                   type="button"
                   disabled={checkingDb}
                   onClick={() => void handleRecheckDb()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-amber-700/50 hover:bg-amber-700/10 font-medium cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-amber-700/60 hover:bg-amber-700/10 font-medium cursor-pointer disabled:opacity-60"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${checkingDb ? 'animate-spin' : ''}`} />
                   {checkingDb
                     ? bn ? 'চেক হচ্ছে...' : 'Checking...'
                     : bn ? 'আবার চেক করুন' : 'Check again'}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleToggleSql()}
+                  className="px-2 py-1.5 underline opacity-80 hover:opacity-100 cursor-pointer"
+                >
+                  {showSql
+                    ? bn ? 'SQL লুকান' : 'Hide SQL'
+                    : bn ? 'SQL দেখুন' : 'Show SQL'}
+                </button>
               </div>
+
+              {showSql && (
+                <textarea
+                  readOnly
+                  value={sqlText}
+                  onFocus={(e) => e.currentTarget.select()}
+                  rows={8}
+                  aria-label="Supabase setup SQL"
+                  className="w-full p-2 rounded-md border border-amber-400/70 bg-white/85 dark:bg-black/40 text-[10px] font-mono leading-snug text-slate-800 dark:text-slate-100"
+                />
+              )}
             </div>
           )}
 
